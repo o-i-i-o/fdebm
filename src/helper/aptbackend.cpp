@@ -1,5 +1,6 @@
 #include "aptbackend.h"
 #include "localpackages.h"
+#include "operationresult.h"
 #include "programpaths.h"
 #include "proxyconfig.h"
 #include <QDir>
@@ -29,10 +30,17 @@ void removeFiles(const QStringList &paths)
     }
 }
 
-bool copyFileContents(int sourceFd, QTemporaryFile *target, QString *error)
+bool copyFileContents(int sourceFd, QTemporaryFile *target,
+                      const std::atomic<bool> *cancelFlag,
+                      bool *canceled, QString *error)
 {
     char buffer[64 * 1024];
     for (;;) {
+        if (cancelFlag && cancelFlag->load()) {
+            *canceled = true;
+            return false;
+        }
+
         const ssize_t readBytes = ::read(sourceFd, buffer, sizeof(buffer));
         if (readBytes < 0) {
             if (errno == EINTR) {
@@ -46,6 +54,11 @@ bool copyFileContents(int sourceFd, QTemporaryFile *target, QString *error)
         }
         qint64 offset = 0;
         while (offset < readBytes) {
+            // 大文件分块写入期间也要响应取消，避免最多 8 GiB 的拷贝无法中断
+            if (cancelFlag && cancelFlag->load()) {
+                *canceled = true;
+                return false;
+            }
             const qint64 written = target->write(buffer + offset, readBytes - offset);
             if (written <= 0) {
                 *error = QStringLiteral("写入暂存文件失败：%1").arg(target->errorString());
@@ -63,42 +76,55 @@ bool copyFileContents(int sourceFd, QTemporaryFile *target, QString *error)
 
 // 只做 fd → 暂存文件的拷贝，在工作线程执行；不读写任何 AptBackend 成员
 bool copyToStaging(const LocalPackageSet &packages, const QString &stagingDir,
-                   QStringList *staged, QString *error)
+                   const std::atomic<bool> *cancelFlag, StageResult *result)
 {
     for (const LocalPackageSet::File &source : packages.files()) {
+        if (cancelFlag && cancelFlag->load()) {
+            result->canceled = true;
+            removeFiles(result->staged);
+            result->staged.clear();
+            return false;
+        }
+
         QTemporaryFile target(QDir(stagingDir).filePath(QStringLiteral("deb-XXXXXX.deb")));
         target.setAutoRemove(false);
         if (!target.open()) {
-            *error = QStringLiteral("无法创建暂存文件：%1").arg(target.errorString());
-            removeFiles(*staged);
-            staged->clear();
+            result->error = QStringLiteral("无法创建暂存文件：%1").arg(target.errorString());
+            removeFiles(result->staged);
+            result->staged.clear();
             return false;
         }
         target.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
 
         // 只从授权前打开的 fd 读取，路径后续如何变化都不会换掉内容来源
         QString copyError;
-        const bool copied = copyFileContents(source.fd, &target, &copyError);
+        bool canceled = false;
+        const bool copied = copyFileContents(source.fd, &target, cancelFlag,
+                                             &canceled, &copyError);
         const qint64 stagedSize = target.size();
         const QString stagedPath = target.fileName();
         target.close();
 
         if (!copied) {
             QFile::remove(stagedPath);
-            *error = copyError;
-            removeFiles(*staged);
-            staged->clear();
+            if (canceled) {
+                result->canceled = true;
+            } else {
+                result->error = copyError;
+            }
+            removeFiles(result->staged);
+            result->staged.clear();
             return false;
         }
         if (quint64(stagedSize) != source.size) {
             QFile::remove(stagedPath);
-            *error = QStringLiteral("%1 在读取过程中发生变化，已拒绝安装").arg(source.path);
-            removeFiles(*staged);
-            staged->clear();
+            result->error = QStringLiteral("%1 在读取过程中发生变化，已拒绝安装").arg(source.path);
+            removeFiles(result->staged);
+            result->staged.clear();
             return false;
         }
 
-        staged->append(stagedPath);
+        result->staged.append(stagedPath);
     }
     return true;
 }
@@ -281,17 +307,19 @@ QString AptBackend::installLocalPackages(const std::shared_ptr<LocalPackageSet> 
     m_transaction = transaction;
     m_cancelRequested = false;
     m_preparing = true;
+    m_cancelFlag = std::make_shared<std::atomic<bool>>(false);
 
     const QString stagingDir = m_stagingDir;
+    const std::shared_ptr<std::atomic<bool>> cancelFlag = m_cancelFlag;
     QFutureWatcher<StageResult> *watcher = new QFutureWatcher<StageResult>(this);
     connect(watcher, &QFutureWatcher<StageResult>::finished, this,
             [this, watcher, transaction]() {
         watcher->deleteLater();
         onStagingFinished(transaction, watcher->result());
     });
-    watcher->setFuture(QtConcurrent::run([packages, stagingDir]() {
+    watcher->setFuture(QtConcurrent::run([packages, stagingDir, cancelFlag]() {
         StageResult result;
-        copyToStaging(*packages, stagingDir, &result.staged, &result.error);
+        copyToStaging(*packages, stagingDir, cancelFlag.get(), &result);
         return result;
     }));
 
@@ -305,6 +333,18 @@ void AptBackend::onStagingFinished(const QString &transaction, const StageResult
         return;
     }
     m_preparing = false;
+    m_cancelFlag.reset();
+
+    // 工作线程观察到取消，或取消请求在拷贝结束后才被主线程处理
+    if (result.canceled || m_cancelRequested) {
+        removeFiles(result.staged);
+        m_transaction.clear();
+        m_cancelRequested = false;
+        m_stagedFiles.clear();
+        emit finished(transaction, kOperationCanceledExitCode,
+                      QStringLiteral("操作已取消"));
+        return;
+    }
 
     if (!result.error.isEmpty()) {
         removeFiles(result.staged);
@@ -316,14 +356,6 @@ void AptBackend::onStagingFinished(const QString &transaction, const StageResult
     }
 
     m_stagedFiles = result.staged;
-
-    if (m_cancelRequested) {
-        m_transaction.clear();
-        m_cancelRequested = false;
-        cleanupStagedFiles();
-        emit finished(transaction, -1, QStringLiteral("操作已取消"));
-        return;
-    }
 
     QStringList arguments{QStringLiteral("install"), QStringLiteral("-y"), QStringLiteral("--")};
     arguments += m_stagedFiles;
@@ -398,15 +430,18 @@ bool AptBackend::cancel(const QString &transaction)
     }
 
     if (m_preparing) {
-        // 暂存拷贝仍在工作线程，标记后由 onStagingFinished 收尾
+        // 暂存拷贝仍在工作线程：原子标志会让拷贝尽快停止，onStagingFinished 收尾
         m_cancelRequested = true;
+        if (m_cancelFlag) {
+            m_cancelFlag->store(true);
+        }
         return true;
     }
 
     if (!m_process) {
         // dry-run 没有真实进程，直接结束事务；已排队的模拟输出会因事务
         // 标识不匹配而自行失效
-        finish(transaction, -1, QStringLiteral("操作已取消"));
+        finish(transaction, kOperationCanceledExitCode, QStringLiteral("操作已取消"));
         return true;
     }
 
@@ -432,6 +467,7 @@ QString AptBackend::begin(const QString &program, const QStringList &arguments)
     const QString transaction = QStringLiteral("tx-%1").arg(++m_counter);
     m_transaction = transaction;
     m_cancelRequested = false;
+    m_cancelFlag.reset();
 
     if (m_dryRun) {
         // 推迟到事件循环，确保 HelperService 已登记本事务的接收方
@@ -528,18 +564,23 @@ void AptBackend::onProcessFinished(int exitCode, QProcess::ExitStatus exitStatus
     readStandardError();
 
     const QString transaction = m_transaction;
-    QString message;
-    if (exitCode == 0 && exitStatus == QProcess::NormalExit) {
-        message = QStringLiteral("操作完成");
-    } else if (m_cancelRequested) {
-        message = QStringLiteral("操作已取消");
-    } else {
-        message = QStringLiteral("操作失败（退出码 %1）").arg(exitCode);
-    }
 
     QProcess *process = m_process;
     m_process = nullptr;
     process->deleteLater();
+
+    // 先判断取消：即使 apt 捕获 SIGTERM 后以 0 退出，也不能上报成功
+    if (m_cancelRequested) {
+        finish(transaction, kOperationCanceledExitCode, QStringLiteral("操作已取消"));
+        return;
+    }
+
+    QString message;
+    if (exitCode == 0 && exitStatus == QProcess::NormalExit) {
+        message = QStringLiteral("操作完成");
+    } else {
+        message = QStringLiteral("操作失败（退出码 %1）").arg(exitCode);
+    }
 
     finish(transaction, exitCode, message);
 }
@@ -557,6 +598,11 @@ void AptBackend::onProcessError(QProcess::ProcessError error)
     m_process = nullptr;
     process->deleteLater();
 
+    if (m_cancelRequested) {
+        finish(transaction, kOperationCanceledExitCode, QStringLiteral("操作已取消"));
+        return;
+    }
+
     finish(transaction, -1, message);
 }
 
@@ -564,6 +610,7 @@ void AptBackend::finish(const QString &transaction, int exitCode, const QString 
 {
     m_transaction.clear();
     m_cancelRequested = false;
+    m_cancelFlag.reset();
     m_preparing = false;
     cleanupStagedFiles();
     emit finished(transaction, exitCode, message);

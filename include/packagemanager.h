@@ -54,12 +54,17 @@ public:
     QString getLastError();
     QList<DebPackage> getCurrentPackages() const { return currentPackages; }
     QList<DebPackage> getOnlineSearchResults() const { return onlineSearchResults; }
+    // 已安装列表加载期间是否还有一次排队刷新（用于等最终结果再刷新在线状态）
+    bool isReloadQueued() const { return m_reloadQueued; }
+    bool isOnlineSearchRunning() const { return m_searchProcess != nullptr; }
 
 signals:
     void operationStarted(OperationType type, const QString &message);
     void operationProgress(OperationType type, const QString &message);
     void operationOutput(const QString &output);
     void operationFinished(OperationType type, bool success, const QString &message);
+    // 用户取消（非失败），message 可直接展示
+    void operationCanceled(OperationType type, const QString &message);
     // 已受理的事务长时间没有输出，界面应提示用户可以取消
     void operationStalled(OperationType type);
     void cancelRejected(const QString &message);
@@ -84,8 +89,10 @@ private:
     QProcess *m_searchProcess = nullptr;
     // 加载进行中收到的刷新请求，结束后合并执行一次
     bool m_reloadQueued = false;
-    // 非空表示搜索被用户取消或超时终止，完成回调据此给出准确提示
+    // 非空表示搜索被超时终止，完成回调据此给出准确提示
     QString m_searchAbortMessage;
+    // 用户主动取消本地 apt search（与超时区分，取消不是失败）
+    bool m_searchCanceled = false;
     QString m_pendingSuccessMessage;
     // 只使用固定目录解析出的绝对路径，不依赖进程 PATH
     QString m_aptPath;

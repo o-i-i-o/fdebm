@@ -21,6 +21,7 @@
   cancel                             发起事务后由发起方取消，预期成功
   cancel-foreign                     另一连接取消他人事务，预期被拒绝
   cancel-missing                     取消不存在的事务，预期被拒绝
+  disconnect                         事务发起方断开后，助手应释放事务
 """
 import os
 import sys
@@ -406,6 +407,47 @@ def cmd_cancel(client, address, foreign):
     return ok("第三方取消被拒绝" if foreign else "发起方取消成功")
 
 
+def cmd_disconnect(address):
+    """发起事务后直接断开连接，确认助手不会继续占用事务槽位。"""
+    first = new_connection(address)
+    try:
+        reply = first.call_sync(
+            BUS_NAME, BUS_PATH, IFACE, "InstallPackages",
+            GLib.Variant("(as)", (["bash"],)), None, Gio.DBusCallFlags.NONE,
+            5000, None)
+        tx = reply.unpack()[0]
+        print("REPLY", tx, flush=True)
+    except GLib.Error as exc:
+        first.close_sync(None)
+        return fail("事务未被受理: %s" % exc.message)
+    # 不发送 Cancel，直接断开唯一名，模拟调用方崩溃/退出
+    first.close_sync(None)
+
+    second = new_connection(address)
+    try:
+        for _ in range(200):
+            try:
+                reply = second.call_sync(
+                    BUS_NAME, BUS_PATH, IFACE, "UpdateCache", None, None,
+                    Gio.DBusCallFlags.NONE, 5000, None)
+                new_tx = reply.unpack()[0]
+                print("REACQUIRED", new_tx, flush=True)
+                # 取消新事务，避免影响后续用例并确认助手仍可正常收尾
+                second.call_sync(
+                    BUS_NAME, BUS_PATH, IFACE, "Cancel",
+                    GLib.Variant("(s)", (new_tx,)), None,
+                    Gio.DBusCallFlags.NONE, 5000, None)
+                GLib.usleep(100000)
+                return ok("调用方断开后事务已释放")
+            except GLib.Error as exc:
+                if "Busy" not in exc.message:
+                    return fail("断开后重新请求失败: %s" % exc.message)
+                GLib.usleep(50000)
+    finally:
+        second.close_sync(None)
+    return fail("调用方断开后事务仍占用助手")
+
+
 def cmd_cancel_missing(address):
     conn = new_connection(address)
     try:
@@ -461,6 +503,8 @@ def main(argv):
         return cmd_cancel(client, argv[1], True)
     if command == "cancel-missing" and len(argv) == 3:
         return cmd_cancel_missing(argv[1])
+    if command == "disconnect" and len(argv) == 3:
+        return cmd_disconnect(argv[1])
     return fail("未知命令: %s" % " ".join(argv[2:]))
 
 

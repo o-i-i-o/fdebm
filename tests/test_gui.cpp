@@ -50,6 +50,8 @@ private slots:
     void loadIsBackground();
     void installShowsDialogAndTypedProgress();
     void typedFinishOnlyClosesMatchingDialog();
+    void canceledClosesDialogWithoutFailure();
+    void concurrentSearchFinishKeepsInstallDialog();
     void stalledAndRejectedCancel();
     void windowCancelWithoutTransaction();
     void cancelConfirmationEmitsOnce();
@@ -182,6 +184,56 @@ void GuiTest::typedFinishOnlyClosesMatchingDialog()
     QVERIFY(bar->isHidden());
     QVERIFY(dialogText(dialog).contains(QStringLiteral("安装失败原因")));
     QVERIFY(statusText(window).contains(QStringLiteral("操作失败: 安装失败原因")));
+}
+
+void GuiTest::canceledClosesDialogWithoutFailure()
+{
+    MainWindow window;
+    QVERIFY(waitForInitialLoad(window));
+
+    PackageManager *manager = window.findChild<PackageManager *>();
+    QVERIFY(manager);
+
+    emit manager->operationStarted(PackageManager::OperationType::InstallLocal,
+                                   QStringLiteral("正在安装"));
+    OperationProgressDialog *dialog = findDialog(window);
+    QVERIFY(dialog);
+
+    emit manager->operationCanceled(PackageManager::OperationType::InstallLocal,
+                                    QStringLiteral("操作已取消"));
+    QCOMPARE(dialogButton(dialog)->text(), QStringLiteral("关闭"));
+    QVERIFY(window.isEnabled());
+    QVERIFY(dialogText(dialog).contains(QStringLiteral("操作已取消")));
+    QVERIFY(statusText(window).contains(QStringLiteral("操作已取消")));
+    QVERIFY(!statusText(window).contains(QStringLiteral("操作失败")));
+}
+
+void GuiTest::concurrentSearchFinishKeepsInstallDialog()
+{
+    MainWindow window;
+    QVERIFY(waitForInitialLoad(window));
+
+    PackageManager *manager = window.findChild<PackageManager *>();
+    QVERIFY(manager);
+
+    // 先启动在线搜索，再启动安装：安装成为前台操作后，搜索完成不得关闭安装对话框
+    emit manager->operationStarted(PackageManager::OperationType::SearchOnline,
+                                   QStringLiteral("正在搜索"));
+    emit manager->operationStarted(PackageManager::OperationType::InstallLocal,
+                                   QStringLiteral("正在安装"));
+    OperationProgressDialog *dialog = findDialog(window);
+    QVERIFY(dialog);
+    QCOMPARE(dialogButton(dialog)->text(), QStringLiteral("取消操作"));
+
+    emit manager->operationFinished(PackageManager::OperationType::SearchOnline, true,
+                                    QStringLiteral("找到 0 个匹配的包"));
+    QVERIFY(window.isEnabled() == false);
+    QVERIFY(dialogButton(dialog)->text() == QStringLiteral("取消操作"));
+
+    emit manager->operationFinished(PackageManager::OperationType::InstallLocal, true,
+                                    QStringLiteral("安装完成"));
+    QCOMPARE(dialogButton(dialog)->text(), QStringLiteral("关闭"));
+    QVERIFY(window.isEnabled());
 }
 
 void GuiTest::stalledAndRejectedCancel()

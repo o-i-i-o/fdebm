@@ -35,6 +35,7 @@
       <arg name="transaction" type="s"/>
       <arg name="text" type="s"/>
     </signal>
+    <!-- exitCode: 0 成功，-2 用户取消，其余非 0 为失败 -->
     <signal name="Finished">
       <arg name="transaction" type="s"/>
       <arg name="exitCode" type="i"/>

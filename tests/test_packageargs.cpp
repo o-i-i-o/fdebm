@@ -254,6 +254,13 @@ int main(int argc, char *argv[])
     ProxyConfig::applyFromFile(unsafeProxyPath, &unsafeProxyEnv);
     check(unsafeProxyEnv.isEmpty(), QStringLiteral("组/其他用户可写的代理配置不应被读取"));
 
+    // 符号链接即使指向合法配置也必须拒绝，避免路径检查与实际读取分离
+    const QString proxyLink = dir.filePath(QStringLiteral("proxy-link.conf"));
+    check(QFile::link(proxyPath, proxyLink), QStringLiteral("无法创建代理配置符号链接"));
+    QProcessEnvironment proxyLinkEnv;
+    ProxyConfig::applyFromFile(proxyLink, &proxyLinkEnv);
+    check(proxyLinkEnv.isEmpty(), QStringLiteral("符号链接代理配置不应被读取"));
+
     QProcessEnvironment missingProxyEnv;
     ProxyConfig::applyFromFile(dir.filePath(QStringLiteral("missing-proxy.conf")),
                                &missingProxyEnv);

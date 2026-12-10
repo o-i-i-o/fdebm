@@ -12,6 +12,7 @@
 #include <QTabWidget>
 #include <QCheckBox>
 #include <QPointer>
+#include <QTimer>
 #include "packagemanager.h"
 #include "operationprogressdialog.h"
 
@@ -23,9 +24,6 @@ public:
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow();
 
-    // 启动后在后台静默执行一次 apt update，不弹出进度对话框
-    void startBackgroundAptUpdate();
-
 private slots:
     void refreshPackageList();
     void searchLocalPackages();
@@ -35,6 +33,7 @@ private slots:
     void onOperationStarted(PackageManager::OperationType type, const QString &message);
     void onOperationProgress(PackageManager::OperationType type, const QString &message);
     void onOperationFinished(PackageManager::OperationType type, bool success, const QString &message);
+    void onOperationCanceled(PackageManager::OperationType type, const QString &message);
     void onOperationStalled(PackageManager::OperationType type);
     void cancelCurrentOperation();
     void onCancelRejected(const QString &message);
@@ -57,6 +56,8 @@ private:
     void setupConnections();
     void populatePackageTable(const QList<DebPackage> &packages);
     void showStatusMessage(const QString &message, int timeout = 5000);
+    // 已安装列表最终刷新完成后，用最新 currentPackages 重跑一次在线搜索
+    void refreshOnlineInstalledStatus();
     
     QTabWidget *tabWidget;
     QTableWidget *packageTable;
@@ -86,11 +87,19 @@ private:
     PackageManager *packageManager;
     QList<DebPackage> allPackages;
 
-    // 后台静默执行的 apt update，不弹进度对话框、不禁用窗口
-    bool m_backgroundUpdate = false;
-    // 在线安装成功后静默重跑上次搜索，刷新“已安装”状态
+    // 状态栏单一定时器：新消息必须取消旧消息的定时器，避免旧定时器提前重置
+    QTimer m_statusTimer;
+
+    // 当前占用进度对话框的前台操作；用于过滤并发的搜索/加载完成信号
+    bool m_foregroundActive = false;
+    PackageManager::OperationType m_foregroundType = PackageManager::OperationType::LoadInstalled;
+
+    // 静默重跑上次在线搜索，刷新“已安装”状态，不占用前台进度对话框
     bool m_silentOnlineSearch = false;
-    bool m_refreshOnlineAfterInstall = false;
+    // 任一会改变已安装集合的操作完成后，等最终列表加载完成再刷新在线状态
+    bool m_refreshOnlineAfterMutation = false;
+    // 期望刷新时已有在线搜索在跑；等它结束后再补一次
+    bool m_onlineRefreshPending = false;
     QString m_lastOnlineSearchText;
 };
 

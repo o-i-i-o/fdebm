@@ -251,6 +251,8 @@ check "其他连接不能取消他人事务" \
     python3 "$CLIENT" "$ADDR" cancel-foreign
 check "取消不存在的事务被拒绝" \
     python3 "$CLIENT" "$ADDR" cancel-missing
+check "事务发起方断开后助手释放事务" \
+    python3 "$CLIENT" "$ADDR" disconnect
 
 echo "----------------------------------------"
 echo "共 $CHECKS 项，失败 $FAILURES 项"

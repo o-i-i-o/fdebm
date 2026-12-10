@@ -31,6 +31,7 @@ set(SOURCES
 )
 
 set(HEADERS
+    include/operationresult.h
     include/packagemanager.h
     include/helperclient.h
     include/mainwindow.h
@@ -58,6 +59,7 @@ set(HELPER_SOURCES
 )
 
 set(HELPER_HEADERS
+    include/operationresult.h
     src/helper/aptbackend.h
     src/helper/helperservice.h
     src/helper/localpackages.h

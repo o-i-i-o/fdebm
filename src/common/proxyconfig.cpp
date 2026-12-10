@@ -3,6 +3,7 @@
 #include <QFile>
 #include <QProcessEnvironment>
 #include <QStringList>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -46,12 +47,22 @@ void ProxyConfig::applyFromFile(const QString &path, QProcessEnvironment *enviro
         return;
     }
 
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
+    // O_NOFOLLOW 拒绝符号链接，O_NONBLOCK 避免被 FIFO 阻塞；
+    // 打开后仍用 fstat 校验实际 inode，避免路径检查与读取分离
+    const QByteArray encodedPath = QFile::encodeName(path);
+    const int fd = ::open(encodedPath.constData(),
+                          O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) {
         return;
     }
 
-    // 打开后校验实际文件属性，避免符号链接或授权期间替换绕过检查
+    QFile file;
+    if (!file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
+        ::close(fd);
+        return;
+    }
+
+    // 校验打开后的实际文件属性（此时路径无法再影响已打开的 inode）
     struct stat info;
     if (::fstat(file.handle(), &info) != 0
             || !S_ISREG(info.st_mode)

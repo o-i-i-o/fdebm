@@ -17,6 +17,11 @@ const char kErrorBusy[] = "org.fdebm.Helper1.Error.Busy";
 const char kErrorNotAuthorized[] = "org.fdebm.Helper1.Error.NotAuthorized";
 const char kErrorInvalidArgument[] = "org.fdebm.Helper1.Error.InvalidArgument";
 
+// 授权前校验会打开最多 200 个 fd；限制全局并发，避免任意本地用户耗尽助手资源
+const int kMaxPreparingRequests = 8;
+// polkit 对话框同样可能被大量不同连接堆叠，限制全局待授权数量
+const int kMaxPendingAuthorizations = 8;
+
 // 工作线程的校验结果；packages 持有授权前打开的 fd，跨线程传递只共享所有权
 struct LocalPackageRequestResult
 {
@@ -62,6 +67,14 @@ HelperService::HelperService(AptBackend *backend, QObject *parent)
 {
     connect(m_backend, &AptBackend::output, this, &HelperService::onBackendOutput);
     connect(m_backend, &AptBackend::finished, this, &HelperService::onBackendFinished);
+
+    // 调用方断开后不会再有 Finished 接收者，继续执行既不可观察也无法取消；
+    // 监听总线 owner 变化以便及时终止事务或放弃待授权请求。
+    QDBusConnectionInterface *busInterface = QDBusConnection::systemBus().interface();
+    if (busInterface) {
+        connect(busInterface, &QDBusConnectionInterface::NameOwnerChanged,
+                this, &HelperService::onNameOwnerChanged);
+    }
 }
 
 QString HelperService::InstallLocalPackages(const QStringList &paths)
@@ -73,10 +86,21 @@ QString HelperService::InstallLocalPackages(const QStringList &paths)
     const QDBusMessage call = message();
     const QString sender = call.service();
 
-    if (m_backend->isBusy() || m_pendingSenders.contains(sender)) {
+    m_disconnectedSenders.remove(sender);
+
+    // 校验/打开 fd 发生在新请求检查与 handleAuthorized() 插入 m_pendingSenders 之间；
+    // 必须在启动工作线程前预留 sender，否则同一连接可并发放大授权前资源消耗。
+    if (m_backend->isBusy() || m_pendingSenders.contains(sender)
+            || m_preparingSenders.contains(sender)) {
         sendErrorReply(QLatin1String(kErrorBusy), QStringLiteral("已有操作正在进行"));
         return QString();
     }
+    if (m_preparingSenders.size() >= kMaxPreparingRequests) {
+        sendErrorReply(QLatin1String(kErrorBusy), QStringLiteral("系统繁忙，请稍后重试"));
+        return QString();
+    }
+
+    m_preparingSenders.insert(sender);
 
     // 校验与打开 fd 需要读磁盘，放到工作线程执行，避免未授权请求阻塞 D-Bus 主线程
     setDelayedReply(true);
@@ -87,6 +111,12 @@ QString HelperService::InstallLocalPackages(const QStringList &paths)
             [this, watcher, call, sender]() {
         watcher->deleteLater();
         const LocalPackageRequestResult result = watcher->result();
+        m_preparingSenders.remove(sender);
+
+        // 校验期间调用方已断开：不再申请授权，result 析构时会关闭已打开的 fd
+        if (m_disconnectedSenders.remove(sender)) {
+            return;
+        }
 
         // 授权前仍持有已校验的 fd（防 TOCTOU），但差异原因会暴露 root 可见的
         // 文件存在性/权限，因此只写日志，对外统一返回同一条错误
@@ -213,8 +243,10 @@ void HelperService::handleRequest(const QString &action, const QString &validati
     }
 
     const QDBusMessage call = message();
+    const QString sender = call.service();
+    m_disconnectedSenders.remove(sender);
     setDelayedReply(true);
-    handleAuthorized(call, call.service(), action, startOperation);
+    handleAuthorized(call, sender, action, startOperation);
 }
 
 void HelperService::handleAuthorized(const QDBusMessage &call, const QString &sender,
@@ -228,12 +260,16 @@ void HelperService::handleAuthorized(const QDBusMessage &call, const QString &se
 
     // 同一调用方只保留一个待授权请求，避免重复弹窗；不同用户可并行授权，
     // 任何一个 polkit 回调丢失都不会永久阻塞其他调用方
-    if (m_pendingSenders.contains(sender)) {
+    if (m_pendingSenders.contains(sender) || m_preparingSenders.contains(sender)) {
         sendError(call, QLatin1String(kErrorBusy), QStringLiteral("已有请求正在等待授权"));
         return;
     }
     if (m_backend->isBusy()) {
         sendError(call, QLatin1String(kErrorBusy), QStringLiteral("已有操作正在进行"));
+        return;
+    }
+    if (m_pendingSenders.size() >= kMaxPendingAuthorizations) {
+        sendError(call, QLatin1String(kErrorBusy), QStringLiteral("等待授权的请求过多，请稍后重试"));
         return;
     }
 
@@ -250,6 +286,11 @@ void HelperService::handleAuthorized(const QDBusMessage &call, const QString &se
     m_authorizer.check(action, pid, startTime,
                        [this, call, sender, startOperation](bool authorized, const QString &error) {
         m_pendingSenders.remove(sender);
+
+        // 等待授权期间调用方已断开：不再启动事务，startOperation 析构时关闭 fd
+        if (m_disconnectedSenders.remove(sender)) {
+            return;
+        }
 
         if (!authorized) {
             sendError(call, QLatin1String(kErrorNotAuthorized),
@@ -278,6 +319,36 @@ void HelperService::handleAuthorized(const QDBusMessage &call, const QString &se
         m_destinations.insert(transaction, sender);
         QDBusConnection::systemBus().send(call.createReply(QVariantList{transaction}));
     });
+}
+
+void HelperService::onNameOwnerChanged(const QString &name, const QString &oldOwner,
+                                       const QString &newOwner)
+{
+    // 首次注册时 oldOwner 为空，无需处理
+    if (oldOwner.isEmpty()) {
+        return;
+    }
+
+    if (!newOwner.isEmpty()) {
+        // 唯一名被新连接复用：清除之前的断连标记
+        m_disconnectedSenders.remove(name);
+        return;
+    }
+
+    // 调用方正在校验/等待授权：记录断连，回调到达时不再启动事务
+    if (m_preparingSenders.contains(name) || m_pendingSenders.contains(name)) {
+        m_disconnectedSenders.insert(name);
+        m_preparingSenders.remove(name);
+        m_pendingSenders.remove(name);
+    }
+
+    // 已开始的事务没有接收者，继续执行既无法观察也无法取消，直接终止。
+    // 无论取消是否成功都移除目标：该唯一名已失效，后续 Finished 无需再单播。
+    const QStringList transactions = m_destinations.keys(name);
+    for (const QString &transaction : transactions) {
+        m_backend->cancel(transaction);
+        m_destinations.remove(transaction);
+    }
 }
 
 void HelperService::sendError(const QDBusMessage &call, const QString &name, const QString &message)

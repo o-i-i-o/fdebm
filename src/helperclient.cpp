@@ -176,11 +176,20 @@ void HelperClient::cancel()
                                                           QStringLiteral("Cancel"));
     request.setArguments(QVariantList{m_transaction});
 
+    const QString transaction = m_transaction;
+    const quint64 serial = m_requestSerial;
     auto *watcher = new QDBusPendingCallWatcher(
                 QDBusConnection::systemBus().asyncCall(request, 10000), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this,
-            [this](QDBusPendingCallWatcher *self) {
+            [this, transaction, serial](QDBusPendingCallWatcher *self) {
         self->deleteLater();
+
+        // 事务可能已收到 Finished（正常结束）或被新事务替换；此时迟到的
+        // Cancel 错误回复不代表用户取消失败，必须忽略。
+        if (m_state != State::Active || transaction != m_transaction
+                || serial != m_requestSerial) {
+            return;
+        }
 
         const QDBusMessage reply = self->reply();
         if (reply.type() == QDBusMessage::ErrorMessage) {
@@ -279,7 +288,23 @@ void HelperClient::bufferSignal(bool finished, const QString &transaction,
 {
     // 拿到事务 ID 之前无法判断信号归属，先缓冲并在受理后按 ID 过滤
     if (m_pendingSignals.size() >= kMaxPendingSignals) {
-        return;
+        if (!finished) {
+            // 输出可以丢弃，但 Finished 是事务终点，必须保留
+            return;
+        }
+
+        // 优先丢弃一条普通输出，为新事务的 Finished 腾出空间；否则丢弃最旧项
+        int dropIndex = -1;
+        for (int i = 0; i < m_pendingSignals.size(); ++i) {
+            if (!m_pendingSignals.at(i).finished) {
+                dropIndex = i;
+                break;
+            }
+        }
+        if (dropIndex < 0) {
+            dropIndex = 0;
+        }
+        m_pendingSignals.remove(dropIndex);
     }
     m_pendingSignals.append(PendingSignal{finished, transaction, exitCode, text});
 }

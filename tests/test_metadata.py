@@ -65,11 +65,8 @@ def test_polkit_policy():
         allow_active = defaults.findtext("allow_active")
         check(allow_any == "no", "%s allow_any=no" % action_id)
         check(allow_inactive == "auth_admin", "%s allow_inactive=auth_admin" % action_id)
-        if action_id == "org.fdebm.helper.update-cache":
-            check(allow_active == "yes", "%s allow_active=yes" % action_id)
-        else:
-            check(allow_active == "auth_admin_keep",
-                  "%s allow_active=auth_admin_keep" % action_id)
+        check(allow_active == "auth_admin_keep",
+              "%s allow_active=auth_admin_keep" % action_id)
         check(bool(action.findtext("description")), "%s 有 description" % action_id)
         check(bool(action.findtext("message")), "%s 有 message" % action_id)
 

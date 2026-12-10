@@ -1,5 +1,6 @@
 #include "packagemanager.h"
 #include "helperclient.h"
+#include "operationresult.h"
 #include "programpaths.h"
 #include <QDateTime>
 #include <QFileInfo>
@@ -38,6 +39,33 @@ QString escapeSearchPattern(const QString &term)
     }
     return escaped;
 }
+
+// dpkg 状态列第二位：i 为已安装，U/F/H 等表示未配置、配置失败或半安装。
+// 这些包也应出现在列表中，否则用户无法在 GUI 中发现并修复它们。
+bool isDpkgInstalledState(QChar state)
+{
+    return state == QLatin1Char('i') || state == QLatin1Char('U')
+            || state == QLatin1Char('F') || state == QLatin1Char('H')
+            || state == QLatin1Char('W') || state == QLatin1Char('t');
+}
+
+QString dpkgStateLabel(QChar state)
+{
+    switch (state.unicode()) {
+    case 'U':
+        return QStringLiteral("未配置");
+    case 'F':
+        return QStringLiteral("配置失败");
+    case 'H':
+        return QStringLiteral("半安装");
+    case 'W':
+        return QStringLiteral("等待触发器");
+    case 't':
+        return QStringLiteral("触发器待处理");
+    default:
+        return QString();
+    }
+}
 }
 
 PackageManager::PackageManager(QObject *parent)
@@ -55,7 +83,11 @@ PackageManager::PackageManager(QObject *parent)
         const QString successMessage = m_pendingSuccessMessage;
         m_pendingSuccessMessage.clear();
 
-        if (exitCode == 0) {
+        if (exitCode == kOperationCanceledExitCode) {
+            // 取消不是失败：不设置 m_lastError，也不使用成功消息
+            emit operationCanceled(type, message.isEmpty()
+                                   ? QStringLiteral("操作已取消") : message);
+        } else if (exitCode == 0) {
             emit operationFinished(type, true, successMessage.isEmpty()
                                    ? QStringLiteral("操作完成") : successMessage);
         } else {
@@ -169,15 +201,20 @@ void PackageManager::parseInstalledPackages(const QString &output)
     int count = 0;
     const QStringList lines = output.split(QLatin1Char('\n'));
     for (const QString &line : lines) {
-        // 状态列第 1 位是期望动作，第 2 位为 i 表示已安装；
-        // 这样 hi（被 hold 的已安装包）等状态也能加载
-        if (line.size() < 2 || line.at(1) != QLatin1Char('i')) {
+        // 状态列第 1 位是期望动作，第 2 位是实际状态。
+        // 除 i（已安装）外，也纳入 U/F/H/W/t，避免半配置包在 GUI 中完全消失。
+        if (line.size() < 2 || !isDpkgInstalledState(line.at(1))) {
             continue;
         }
 
-        const DebPackage pkg = parseDpkgLine(line);
+        DebPackage pkg = parseDpkgLine(line);
         if (pkg.name.isEmpty()) {
             continue;
+        }
+
+        const QString stateLabel = dpkgStateLabel(line.at(1));
+        if (!stateLabel.isEmpty()) {
+            pkg.description = QStringLiteral("[%1] %2").arg(stateLabel, pkg.description);
         }
 
         currentPackages.append(pkg);
@@ -198,6 +235,8 @@ void PackageManager::parseInstalledPackages(const QString &output)
 
 void PackageManager::finishLoadInstalled(bool success, const QString &message)
 {
+    // 先发信号再消费 m_reloadQueued：界面通过 isReloadQueued() 判断本次结果
+    // 是否会被紧随其后的加载覆盖，从而避免用旧列表刷新在线安装状态。
     emit operationFinished(OperationType::LoadInstalled, success, message);
 
     if (!m_reloadQueued) {
@@ -277,21 +316,25 @@ bool PackageManager::autoRemove()
 
 void PackageManager::cancelOperation()
 {
-    // 助手事务是主要操作，优先取消；搜索是本地只读进程，可稍后单独中止
-    if (m_helper->isBusy()) {
-        m_helper->cancel();
-        return;
-    }
+    // 帮助事务与本地搜索可能同时存在，二者都应响应用户取消
+    bool canceledSomething = false;
 
     if (m_searchProcess) {
-        if (m_searchAbortMessage.isEmpty()) {
-            m_searchAbortMessage = QStringLiteral("搜索已取消");
-        }
+        m_searchCanceled = true;
+        m_searchAbortMessage.clear();
         m_searchProcess->kill();
-        return;
+        canceledSomething = true;
     }
 
-    m_helper->cancel();
+    if (m_helper->isBusy()) {
+        m_helper->cancel();
+        canceledSomething = true;
+    }
+
+    if (!canceledSomething) {
+        // 没有活动事务：让 HelperClient 发出“没有正在进行的操作”的拒绝
+        m_helper->cancel();
+    }
 }
 
 bool PackageManager::checkAptCache()
@@ -313,7 +356,7 @@ bool PackageManager::checkAptCache()
 bool PackageManager::updateAptCache()
 {
     if (m_helper->isBusy()) {
-        // 后台更新会被静默放弃，调用方据返回值复位自己的状态
+        // 调用方据返回值向用户提示，不覆盖正在执行的事务
         m_lastError = QStringLiteral("已有操作正在进行，请稍候");
         return false;
     }
@@ -350,6 +393,7 @@ bool PackageManager::searchOnlinePackages(const QString &searchTerm)
     QProcess *process = new QProcess(this);
     m_searchProcess = process;
     m_searchAbortMessage.clear();
+    m_searchCanceled = false;
 
     QTimer::singleShot(kSearchTimeoutMs, process, [this, process]() {
         if (m_searchProcess != process) {
@@ -370,8 +414,15 @@ bool PackageManager::searchOnlinePackages(const QString &searchTerm)
         const QByteArray errorOutput = process->readAllStandardError();
         const QByteArray output = process->readAllStandardOutput();
         const QString abortMessage = m_searchAbortMessage;
+        const bool canceled = m_searchCanceled;
         m_searchAbortMessage.clear();
+        m_searchCanceled = false;
         process->deleteLater();
+
+        if (canceled) {
+            emit operationCanceled(OperationType::SearchOnline, QStringLiteral("搜索已取消"));
+            return;
+        }
 
         if (!abortMessage.isEmpty()) {
             m_lastError = abortMessage;
@@ -398,8 +449,16 @@ bool PackageManager::searchOnlinePackages(const QString &searchTerm)
         }
         m_searchProcess = nullptr;
         m_searchAbortMessage.clear();
-        m_lastError = process->errorString();
+        const bool canceled = m_searchCanceled;
+        m_searchCanceled = false;
         process->deleteLater();
+
+        if (canceled) {
+            emit operationCanceled(OperationType::SearchOnline, QStringLiteral("搜索已取消"));
+            return;
+        }
+
+        m_lastError = process->errorString();
         emit operationFinished(OperationType::SearchOnline, false, m_lastError);
     });
 

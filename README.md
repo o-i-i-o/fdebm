@@ -41,7 +41,7 @@ apt install / remove / purge / update / upgrade / autoremove
 | 信号 | 参数 | 说明 |
 | --- | --- | --- |
 | `Output` | `s 事务 ID, s 文本` | apt 的实时输出 |
-| `Finished` | `s 事务 ID, i 退出码, s 消息` | 事务终点（成功、失败或被取消） |
+| `Finished` | `s 事务 ID, i 退出码, s 消息` | 事务终点；`0` 成功，`-2` 用户取消，其余为失败 |
 
 ## 安全模型
 
@@ -50,20 +50,20 @@ apt install / remove / purge / update / upgrade / autoremove
 
   | 操作 | 活动会话 | 非活动/远程 |
   | --- | --- | --- |
-  | 安装、卸载、升级 | `auth_admin_keep` | `auth_admin` |
-  | 更新缓存 | `yes` | `auth_admin` |
+  | 安装、卸载、更新缓存、升级 | `auth_admin_keep` | `auth_admin` |
 
   任意用户的默认结果均为 `no`，授权失败时不创建事务、不产生暂存文件（fail-closed）。
 - **本地 deb 防 TOCTOU**：授权前以 `O_NOFOLLOW` 打开并校验（必须是普通文件、非空、组/其他用户不可写、单包不超过 4 GiB、总量不超过 8 GiB），授权后按文件描述符重新校验标识、大小与权限，再复制到属主为 root、权限 0700 的暂存目录（默认 `/var/lib/fdebm/staging`），apt 只接触暂存副本；事务结束清理暂存文件。
 - **不泄露文件元数据**：授权前的本地包校验失败时，对外只返回统一的 `本地安装包校验失败`，具体原因（不存在、类型、权限、大小等）仅写入助手日志，避免本地用户借差异错误探测 root 可见的文件；授权后的暂存校验失败仍返回具体原因。
-- **调用者绑定**：`Cancel` 只接受事务发起者，其他调用者收到 `NotAuthorized`；`Finished` / `Output` 定向发送，避免输出泄露给无关进程。
+- **调用者绑定**：`Cancel` 只接受事务发起者，其他调用者收到 `NotAuthorized`；`Finished` / `Output` 定向发送，避免输出泄露给无关进程。调用方在授权或事务期间断开时，助手会放弃待授权请求或终止已开始的事务，避免无人接收的 root 操作继续运行。
+- **授权前并发限制**：同一调用方的本地安装请求在校验开始前即被预留，且全局并发校验数有上限，防止任意本地用户通过并发调用放大“打开 200 个 fd”的资源消耗。
 - **固定执行环境**：`PATH`、`HOME`、`LANG=C`、`DEBIAN_FRONTEND=noninteractive` 等显式设定，工作目录 `/`，标准输入为空，避免环境变量注入与交互式挂起。`apt` 不通过调用方的 `PATH` 查找，而只在 `/usr/bin`、`/bin`、`/usr/sbin`、`/sbin` 中解析为绝对路径；GUI 的只读命令（`dpkg -l`、`apt search`）同样使用绝对路径并固定 C locale。
 - **可取消但不自动终止**：取消会先发送 SIGTERM，5 秒后仍未退出则 SIGKILL；GUI 在 10 分钟无输出时只提示（`operationStalled`），不会自动杀掉 apt，以免 dpkg 停留在部分完成状态。
 - **单事务**：助手在进行中拒绝新事务，客户端也会在本地拦截重复请求。
 
 ### 代理
 
-助手不会继承登录会话的代理环境变量。需要代理时，创建 `/etc/fdebm/proxy.conf`（属主 root，组/其他用户不可写）：
+助手不会继承登录会话的代理环境变量。需要代理时，创建 `/etc/fdebm/proxy.conf`（属主 root，组/其他用户不可写；符号链接会被拒绝）：
 
 ```ini
 http_proxy=http://127.0.0.1:3128
@@ -124,7 +124,7 @@ BUILD_DIR=$PWD/build bash tests/run_gui_smoke.sh
 
 - `packageargs`（CTest）：包名与本地 deb 路径校验的单元测试，覆盖多架构后缀、非法字符、路径规范化、权限与数量上限。
 - `gui_interaction`（CTest，offscreen）：通过真实信号驱动主窗口与进度对话框，覆盖加载操作不创建进度框、按操作类型过滤进度与结束信号、取消确认/失败恢复、运行中关闭需确认、结束后按钮关闭等交互。
-- `run_security_tests.sh`：启动私有 `dbus-daemon` 与模拟 polkit 服务，以 `--dry-run` 运行助手，共 37 项检查。除参数与暂存目录校验、授权期间替换/改权限（TOCTOU）、Busy、fail-closed、取消权限外，模拟 polkit 还会按 `/proc/<pid>/stat` 校验 subject 的 pid 与 start-time，并断言四类 action 均以正确 subject 到达。缺少 `python3-gi` 或 `dbus-daemon` 时以 77 退出表示跳过。
+- `run_security_tests.sh`：启动私有 `dbus-daemon` 与模拟 polkit 服务，以 `--dry-run` 运行助手，共 40 项检查。除参数与暂存目录校验、授权期间替换/改权限（TOCTOU）、Busy、fail-closed、取消权限外，模拟 polkit 还会按 `/proc/<pid>/stat` 校验 subject 的 pid 与 start-time，并断言四类 action 均以正确 subject 到达。缺少 `python3-gi` 或 `dbus-daemon` 时以 77 退出表示跳过。
 - `run_gui_smoke.sh`：在 offscreen 平台启动真实 GUI 与助手，确认进程稳定运行。
 - `test_metadata.py`：校验 polkit 策略、系统总线策略、D-Bus 激活/服务文件、systemd 单元、桌面入口与接口 XML 的一致性（含 action 默认值、路径、信号/方法签名），并让 `dbus-daemon` 实际加载总线策略文件。
 

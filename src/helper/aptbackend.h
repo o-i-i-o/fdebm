@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QProcess>
 #include <QStringList>
+#include <atomic>
 #include <memory>
 
 class LocalPackageSet;
@@ -13,6 +14,8 @@ struct StageResult
 {
     QStringList staged;
     QString error;
+    // 工作线程观察到取消请求而提前停止；与普通 I/O 错误区分
+    bool canceled = false;
 };
 
 class AptBackend : public QObject
@@ -64,6 +67,8 @@ private:
     bool m_dryRun = false;
     int m_dryRunDelayMs = 300;
     bool m_cancelRequested = false;
+    // 工作线程只读取该原子标志；主线程在 cancel() 中置位
+    std::shared_ptr<std::atomic<bool>> m_cancelFlag;
     // 暂存拷贝正在工作线程进行，取消时先标记，由 onStagingFinished 收尾
     bool m_preparing = false;
 };

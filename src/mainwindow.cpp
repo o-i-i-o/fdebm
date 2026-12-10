@@ -78,6 +78,20 @@ private:
     }
 };
 
+bool isMutatingOperation(PackageManager::OperationType type)
+{
+    switch (type) {
+    case PackageManager::OperationType::InstallLocal:
+    case PackageManager::OperationType::InstallOnline:
+    case PackageManager::OperationType::Remove:
+    case PackageManager::OperationType::Upgrade:
+    case PackageManager::OperationType::AutoRemove:
+        return true;
+    default:
+        return false;
+    }
+}
+
 } // namespace
 
 MainWindow::MainWindow(QWidget *parent)
@@ -272,26 +286,21 @@ void MainWindow::setupConnections()
         }
     });
     connect(packageManager, &PackageManager::operationFinished, this, &MainWindow::onOperationFinished);
+    connect(packageManager, &PackageManager::operationCanceled, this, &MainWindow::onOperationCanceled);
     connect(packageManager, &PackageManager::operationStalled, this, &MainWindow::onOperationStalled);
     connect(packageManager, &PackageManager::cancelRejected, this, &MainWindow::onCancelRejected);
+
+    // 状态栏只保留一个定时器：任何新消息都会取消上一条消息的“就绪”复位
+    m_statusTimer.setSingleShot(true);
+    connect(&m_statusTimer, &QTimer::timeout, this, [this]() {
+        statusLabel->setText("就绪");
+    });
 }
 
 void MainWindow::refreshPackageList()
 {
     showStatusMessage("正在加载已安装包列表...");
     packageManager->loadInstalledPackages();
-}
-
-void MainWindow::startBackgroundAptUpdate()
-{
-    // 等首屏渲染和已安装列表加载开始后再更新软件源
-    QTimer::singleShot(1500, this, [this]() {
-        m_backgroundUpdate = true;
-        // 请求未被接受（已有操作在跑）时立即复位，避免之后误吞用户发起的更新
-        if (!packageManager->updateAptCache()) {
-            m_backgroundUpdate = false;
-        }
-    });
 }
 
 void MainWindow::searchLocalPackages()
@@ -415,17 +424,25 @@ void MainWindow::onOperationStarted(PackageManager::OperationType type, const QS
 {
     // 加载已安装列表属于后台刷新，不占用用户操作的进度对话框
     if (type == PackageManager::OperationType::LoadInstalled) {
-        showStatusMessage("加载中");
+        if (!m_foregroundActive) {
+            showStatusMessage("加载中");
+        }
         return;
     }
 
-    // 启动时的 apt update 与安装后的在线列表刷新都是静默后台操作
-    const bool silent = (type == PackageManager::OperationType::UpdateCache && m_backgroundUpdate)
-            || (type == PackageManager::OperationType::SearchOnline && m_silentOnlineSearch);
+    // 安装后的在线列表刷新属于静默后台操作
+    const bool silent = type == PackageManager::OperationType::SearchOnline
+            && m_silentOnlineSearch;
     if (silent) {
-        showStatusMessage(message);
+        if (!m_foregroundActive) {
+            showStatusMessage(message);
+        }
         return;
     }
+
+    // 记录当前占用对话框的前台操作：搜索与帮助事务可能并发，完成信号不能互相收尾
+    m_foregroundActive = true;
+    m_foregroundType = type;
 
     progressBar->setVisible(true);
     progressBar->setRange(0, 0); // 无限进度条
@@ -447,6 +464,11 @@ void MainWindow::onOperationProgress(PackageManager::OperationType type, const Q
         return;
     }
 
+    // 并发后台操作的进度不能覆盖当前前台对话框与状态
+    if (m_foregroundActive && type != m_foregroundType) {
+        return;
+    }
+
     showStatusMessage(message);
 
     if (progressDialog && progressDialog->isVisible()) {
@@ -461,27 +483,19 @@ void MainWindow::onOperationFinished(PackageManager::OperationType type, bool su
         if (success) {
             allPackages = packageManager->getCurrentPackages();
             populatePackageTable(allPackages);
-            showStatusMessage(QString("就绪 - 共加载 %1 个已安装包").arg(allPackages.size()), 0);
-
-            // 在线安装已完成：本地列表更新后重新搜索一次，让“已安装”状态与实际一致
-            if (m_refreshOnlineAfterInstall) {
-                m_refreshOnlineAfterInstall = false;
-                if (!m_lastOnlineSearchText.isEmpty()) {
-                    m_silentOnlineSearch = true;
-                    packageManager->searchOnlinePackages(m_lastOnlineSearchText);
-                }
+            if (!m_foregroundActive) {
+                showStatusMessage(QString("就绪 - 共加载 %1 个已安装包").arg(allPackages.size()), 0);
             }
-        } else {
+
+            // 还有排队中的加载时不要提前刷新在线列表，否则会基于旧 currentPackages
+            // 生成“已安装”状态，而后续加载完成时不再触发刷新。
+            if (m_refreshOnlineAfterMutation && !packageManager->isReloadQueued()) {
+                m_refreshOnlineAfterMutation = false;
+                refreshOnlineInstalledStatus();
+            }
+        } else if (!m_foregroundActive) {
             showStatusMessage(QString("加载包列表失败: %1").arg(message));
         }
-        return;
-    }
-
-    // 启动时的 apt update 在后台静默执行，不占用进度对话框和窗口可用性
-    if (type == PackageManager::OperationType::UpdateCache && m_backgroundUpdate) {
-        m_backgroundUpdate = false;
-        showStatusMessage(success ? message
-                                  : QString("后台更新软件源失败: %1").arg(message));
         return;
     }
 
@@ -491,20 +505,29 @@ void MainWindow::onOperationFinished(PackageManager::OperationType type, bool su
     if (silentSearch) {
         m_silentOnlineSearch = false;
         if (!success) {
-            showStatusMessage(QString("刷新在线列表失败: %1").arg(message));
+            if (!m_foregroundActive) {
+                showStatusMessage(QString("刷新在线列表失败: %1").arg(message));
+            }
             return;
         }
     } else {
-        progressBar->setVisible(false);
-        setEnabled(true);
+        // 只有当前前台操作自己的完成信号才能关闭对话框；并发搜索不得收尾安装事务
+        const bool ownsForeground = m_foregroundActive && type == m_foregroundType;
+        if (ownsForeground) {
+            m_foregroundActive = false;
+            progressBar->setVisible(false);
+            setEnabled(true);
 
-        // 操作完成后，更新进度对话框状态，启用关闭按钮
-        if (progressDialog && progressDialog->isVisible()) {
-            progressDialog->setFinished(success, message);
+            // 操作完成后，更新进度对话框状态，启用关闭按钮
+            if (progressDialog && progressDialog->isVisible()) {
+                progressDialog->setFinished(success, message);
+            }
         }
 
         if (!success) {
-            showStatusMessage(QString("操作失败: %1").arg(message));
+            if (!m_foregroundActive) {
+                showStatusMessage(QString("操作失败: %1").arg(message));
+            }
             return;
         }
     }
@@ -566,23 +589,101 @@ void MainWindow::onOperationFinished(PackageManager::OperationType type, bool su
 
         onlinePackageTable->setSortingEnabled(sorting);
 
-        // 显示搜索结果数量
-        showStatusMessage(QString("找到 %1 个匹配的包").arg(currentOnlinePackages.size()));
+        // 显示搜索结果数量（有前台操作时不要覆盖其状态）
+        if (!m_foregroundActive) {
+            showStatusMessage(QString("找到 %1 个匹配的包").arg(currentOnlinePackages.size()));
+        }
+
+        // 之前因搜索在跑而延迟的安装状态刷新，现在补一次
+        if (m_onlineRefreshPending) {
+            m_onlineRefreshPending = false;
+            refreshOnlineInstalledStatus();
+        }
         return;
     }
 
-    // 在线安装完成后，等待本地列表刷新结束再刷新在线列表的安装状态
-    if (type == PackageManager::OperationType::InstallOnline) {
-        m_refreshOnlineAfterInstall = true;
+    // 任何改变已安装集合的操作完成后，都等最终列表加载完成再刷新在线状态
+    if (isMutatingOperation(type)) {
+        m_refreshOnlineAfterMutation = true;
     }
 
     // 安装或卸载操作完成后需要刷新列表
     refreshPackageList();
 }
 
+void MainWindow::onOperationCanceled(PackageManager::OperationType type, const QString &message)
+{
+    if (type == PackageManager::OperationType::LoadInstalled) {
+        return;
+    }
+
+    if (type == PackageManager::OperationType::SearchOnline && m_silentOnlineSearch) {
+        m_silentOnlineSearch = false;
+        if (!m_foregroundActive) {
+            showStatusMessage(message);
+        }
+        // 本次静默搜索已结束，之前延迟的安装状态刷新需要补做
+        if (m_onlineRefreshPending) {
+            m_onlineRefreshPending = false;
+            refreshOnlineInstalledStatus();
+        }
+        return;
+    }
+
+    // 并发操作被取消时不要关闭属于其他操作的对话框
+    const bool ownsForeground = m_foregroundActive && type == m_foregroundType;
+    if (ownsForeground) {
+        m_foregroundActive = false;
+        progressBar->setVisible(false);
+        setEnabled(true);
+        if (progressDialog && progressDialog->isVisible()) {
+            progressDialog->setFinished(false, message);
+        }
+    }
+
+    if (type == PackageManager::OperationType::SearchOnline) {
+        if (!m_foregroundActive) {
+            showStatusMessage(message);
+        }
+        if (m_onlineRefreshPending) {
+            m_onlineRefreshPending = false;
+            refreshOnlineInstalledStatus();
+        }
+        return;
+    }
+
+    // 取消可能留下部分完成的系统状态：刷新本地列表，并在最终加载后刷新在线状态
+    if (isMutatingOperation(type)) {
+        m_refreshOnlineAfterMutation = true;
+        refreshPackageList();
+    }
+
+    if (!m_foregroundActive) {
+        showStatusMessage(message);
+    }
+}
+
+void MainWindow::refreshOnlineInstalledStatus()
+{
+    if (m_lastOnlineSearchText.isEmpty()) {
+        return;
+    }
+
+    if (packageManager->isOnlineSearchRunning()) {
+        // 正在跑的搜索结束后会带着最新 currentPackages 解析；再补一次确保一致
+        m_onlineRefreshPending = true;
+        return;
+    }
+
+    m_silentOnlineSearch = true;
+    packageManager->searchOnlinePackages(m_lastOnlineSearchText);
+}
+
 void MainWindow::onOperationStalled(PackageManager::OperationType type)
 {
-    Q_UNUSED(type)
+    if (m_foregroundActive && type != m_foregroundType) {
+        return;
+    }
 
     if (progressDialog && progressDialog->isVisible()) {
         progressDialog->appendOutput(
@@ -852,10 +953,9 @@ QStringList MainWindow::getSelectedOnlinePackages()
 void MainWindow::showStatusMessage(const QString &message, int timeout)
 {
     statusLabel->setText(message);
+    m_statusTimer.stop();
     if (timeout > 0) {
-        // 绑定上下文对象，窗口销毁时由 Qt 取消定时器，避免访问悬空 this
-        QTimer::singleShot(timeout, this, [this]() {
-            statusLabel->setText("就绪");
-        });
+        // 单一定时器：旧消息的复位不会覆盖新消息
+        m_statusTimer.start(timeout);
     }
 }
