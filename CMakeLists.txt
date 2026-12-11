@@ -30,6 +30,7 @@ set(SOURCES
     src/operationprogressdialog.cpp
     src/common/programpaths.cpp
     src/common/sourceformat.cpp
+    src/common/sourcedocument.cpp
 )
 
 set(HEADERS
@@ -41,6 +42,7 @@ set(HEADERS
     include/operationprogressdialog.h
     src/common/programpaths.h
     src/common/sourceformat.h
+    src/common/sourcedocument.h
 )
 
 add_executable(fdebm ${SOURCES} ${HEADERS})
@@ -122,6 +124,7 @@ if(BUILD_TESTING)
         src/operationprogressdialog.cpp
         src/common/programpaths.cpp
         src/common/sourceformat.cpp
+        src/common/sourcedocument.cpp
         include/mainwindow.h
         include/packagemanager.h
         include/helperclient.h
@@ -139,6 +142,8 @@ if(BUILD_TESTING)
         src/helper/sourcefiles.h
         src/common/sourceformat.cpp
         src/common/sourceformat.h
+        src/common/sourcedocument.cpp
+        src/common/sourcedocument.h
     )
     target_include_directories(sourcefiles_tests PRIVATE src/helper src/common)
     target_link_libraries(sourcefiles_tests Qt5::Core Qt5::Test)

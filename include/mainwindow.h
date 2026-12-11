@@ -15,9 +15,11 @@
 #include <QTimer>
 #include "packagemanager.h"
 #include "operationprogressdialog.h"
+#include "sourcedocument.h"
 
 class SourceManager;
-class QPlainTextEdit;
+class QComboBox;
+class QStackedWidget;
 
 class MainWindow : public QMainWindow
 {
@@ -70,7 +72,10 @@ private slots:
     void onSourceFileDeleted(const QString &file, bool success, const QString &message);
     void onSourceFileEnabledChanged(const QString &file, const QString &newFile,
                                     bool success, const QString &message);
-    void onSourceContentChanged();
+    void onSourceEntryChanged(int index);
+    void addSourceEntry();
+    void removeSourceEntry();
+    void onSourceFormChanged();
 
 private:
     void setupUI();
@@ -81,6 +86,11 @@ private:
     void refreshOnlineInstalledStatus();
     void updateSourceButtons();
     void updateSourceFormatInfo();
+    void updateSourceEntryCombo();
+    void loadSourceEntry(int index);
+    void syncSourceEntryFromWidgets();
+    void setSourceFormEnabled(bool enabled);
+    QString serializedSourceContent();
     void selectSourceFile(const QString &file);
     void loadSourceFile(const QString &file);
     void updateAboutInfo();
@@ -112,7 +122,24 @@ private:
     // APT 源配置页
     SourceManager *sourceManager;
     QTableWidget *sourceTable;
-    QPlainTextEdit *sourceEdit;
+    QComboBox *sourceEntryCombo;
+    QPushButton *sourceAddEntryButton;
+    QPushButton *sourceRemoveEntryButton;
+    QStackedWidget *sourceFormStack;
+    QComboBox *sourceOneLineTypeCombo;
+    QLineEdit *sourceOneLineOptionsEdit;
+    QLineEdit *sourceOneLineUriEdit;
+    QLineEdit *sourceOneLineSuiteEdit;
+    QLineEdit *sourceOneLineComponentsEdit;
+    QComboBox *sourceDeb822TypesCombo;
+    QLineEdit *sourceDeb822UrisEdit;
+    QLineEdit *sourceDeb822SuitesEdit;
+    QLineEdit *sourceDeb822ComponentsEdit;
+    QLineEdit *sourceDeb822SignedByEdit;
+    QComboBox *sourceDeb822EnabledCombo;
+    QTableWidget *sourceDeb822ExtraTable;
+    QPushButton *sourceAddFieldButton;
+    QPushButton *sourceRemoveFieldButton;
     QPushButton *sourceRefreshButton;
     QPushButton *sourceNewButton;
     QPushButton *sourceSaveButton;
@@ -121,6 +148,8 @@ private:
     QLabel *sourceHintLabel;
     QLabel *sourceFormatLabel;
     QLabel *sourceFileCountLabel;
+    SourceDocument::Document m_sourceDocument;
+    int m_currentSourceEntry = -1;
     QString m_currentSourceFile;
     bool m_sourceDirty = false;
     bool m_loadingSource = false;

@@ -6,6 +6,7 @@
 
 #include "sourcefiles.h"
 #include "sourceformat.h"
+#include "sourcedocument.h"
 
 namespace
 {
@@ -31,6 +32,7 @@ private slots:
     void rejectsSymlinkAndTraversal();
     void validateContent();
     void sourceFormats();
+    void sourceDocumentRoundTrip();
 };
 
 void SourceFilesTest::pathValidation()
@@ -230,6 +232,12 @@ void SourceFilesTest::sourceFormats()
     QVERIFY2(SourceFiles::validateContent(QStringLiteral("sources.list.d/demo.list"),
                                           oneLine, &error), qPrintable(error));
 
+    // 旧式光盘源在 URI 内部使用方括号，不能按选项方括号拆分
+    const QString cdrom = QStringLiteral(
+                "deb cdrom:[Ubuntu 24.04 LTS _Noble Numbat_ - Release amd64]/ noble main\n");
+    QVERIFY2(SourceFormat::validate(QStringLiteral("sources.list"), cdrom, &error),
+             qPrintable(error));
+
     QVERIFY(!SourceFormat::validate(QStringLiteral("sources.list.d/demo.list"),
                                     QStringLiteral("deb http://example.invalid\n"), &error));
     QVERIFY(!error.isEmpty());
@@ -273,11 +281,6 @@ void SourceFilesTest::sourceFormats()
     QVERIFY(SourceFormat::validate(QStringLiteral("sources.list.d/demo.sources"),
                                    QStringLiteral("# 待填写\n"), &error));
 
-    QVERIFY(!SourceFormat::newFileTemplate(Format::OneLine).isEmpty());
-    QVERIFY(!SourceFormat::newFileTemplate(Format::Deb822).isEmpty());
-    QVERIFY(SourceFormat::editHint(Format::OneLine).contains(QStringLiteral("deb")));
-    QVERIFY(SourceFormat::editHint(Format::Deb822).contains(QStringLiteral("deb822")));
-
     // 助手写入路径同样执行格式校验，非法内容不会落盘
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
@@ -291,6 +294,110 @@ void SourceFilesTest::sourceFormats()
     QVERIFY2(SourceFiles::read(dir.path(), QStringLiteral("sources.list.d/demo.sources"),
                                &saved, &error), qPrintable(error));
     QCOMPARE(saved, deb822);
+}
+
+void SourceFilesTest::sourceDocumentRoundTrip()
+{
+    using SourceDocument::Document;
+    using SourceDocument::Entry;
+
+    QString error;
+    const QString oneLine =
+            QStringLiteral("# 一行式注释\n"
+                           "deb [arch=amd64 signed-by=/usr/share/keyrings/demo.gpg] "
+                           "https://example.invalid/ubuntu stable main contrib\n"
+                           "deb-src https://example.invalid/ubuntu stable main\n");
+    Document oneLineDoc;
+    QVERIFY2(SourceDocument::parse(QStringLiteral("sources.list.d/demo.list"),
+                                   oneLine, &oneLineDoc, &error), qPrintable(error));
+    QVERIFY(oneLineDoc.format == SourceFormat::Format::OneLine);
+    QCOMPARE(oneLineDoc.entries.size(), 2);
+    const Entry &first = oneLineDoc.entries.first();
+    QCOMPARE(first.type, QStringLiteral("deb"));
+    QCOMPARE(first.options, QStringLiteral("arch=amd64 signed-by=/usr/share/keyrings/demo.gpg"));
+    QCOMPARE(first.uri, QStringLiteral("https://example.invalid/ubuntu"));
+    QCOMPARE(first.suite, QStringLiteral("stable"));
+    QCOMPARE(first.components, QStringLiteral("main contrib"));
+    QCOMPARE(first.leadingComments, QStringList{QStringLiteral("# 一行式注释")});
+    QCOMPARE(SourceDocument::serialize(oneLineDoc), oneLine);
+    QVERIFY(SourceDocument::entryLabel(oneLineDoc, 0).contains(QStringLiteral("example.invalid")));
+
+    // 光盘源的方括号属于 URI 的一部分
+    const QString cdrom =
+            QStringLiteral("deb cdrom:[Ubuntu 24.04 LTS _Noble Numbat_ - Release amd64]/ "
+                           "noble main\n");
+    Document cdromDoc;
+    QVERIFY2(SourceDocument::parse(QStringLiteral("sources.list"),
+                                   cdrom, &cdromDoc, &error), qPrintable(error));
+    QCOMPARE(cdromDoc.entries.size(), 1);
+    QCOMPARE(cdromDoc.entries.first().uri,
+             QStringLiteral("cdrom:[Ubuntu 24.04 LTS _Noble Numbat_ - Release amd64]/"));
+    QCOMPARE(cdromDoc.entries.first().suite, QStringLiteral("noble"));
+    QCOMPARE(cdromDoc.entries.first().components, QStringLiteral("main"));
+    QCOMPARE(SourceDocument::serialize(cdromDoc), cdrom);
+
+    const QString deb822 =
+            QStringLiteral("# Ubuntu 源\n"
+                           "Types: deb\n"
+                           "URIs: https://mirror.invalid/ubuntu\n"
+                           "Suites: stable updates\n"
+                           "Components: main restricted\n"
+                           "Signed-By: /usr/share/keyrings/ubuntu.gpg\n"
+                           "Architectures: amd64\n"
+                           "\n"
+                           "Types: deb-src\n"
+                           "URIs: https://mirror.invalid/ubuntu\n"
+                           "Suites: stable\n");
+    Document deb822Doc;
+    QVERIFY2(SourceDocument::parse(QStringLiteral("sources.list.d/demo.sources"),
+                                   deb822, &deb822Doc, &error), qPrintable(error));
+    QVERIFY(deb822Doc.format == SourceFormat::Format::Deb822);
+    QCOMPARE(deb822Doc.entries.size(), 2);
+    const Entry &ubuntu = deb822Doc.entries.first();
+    QCOMPARE(ubuntu.types, QStringLiteral("deb"));
+    QCOMPARE(ubuntu.uris, QStringLiteral("https://mirror.invalid/ubuntu"));
+    QCOMPARE(ubuntu.suites, QStringLiteral("stable updates"));
+    QCOMPARE(ubuntu.deb822Components, QStringLiteral("main restricted"));
+    QCOMPARE(ubuntu.signedBy, QStringLiteral("/usr/share/keyrings/ubuntu.gpg"));
+    QCOMPARE(ubuntu.extraFields.size(), 1);
+    QCOMPARE(ubuntu.extraFields.first().first, QStringLiteral("Architectures"));
+    QCOMPARE(ubuntu.extraFields.first().second, QStringLiteral("amd64"));
+    QCOMPARE(SourceDocument::serialize(deb822Doc), deb822);
+
+    // 续行合并为空格分隔的值，未知字段与注释仍然保留
+    const QString continued =
+            QStringLiteral("Types: deb\n"
+                           "URIs: https://mirror.invalid/ubuntu\n"
+                           "Suites: stable\n"
+                           "Components: main\n"
+                           " restricted\n");
+    Document continuedDoc;
+    QVERIFY2(SourceDocument::parse(QStringLiteral("sources.list.d/demo.sources"),
+                                   continued, &continuedDoc, &error), qPrintable(error));
+    QCOMPARE(continuedDoc.entries.first().deb822Components,
+             QStringLiteral("main restricted"));
+    QVERIFY(SourceDocument::serialize(continuedDoc).contains(
+                QStringLiteral("Components: main restricted")));
+
+    // 空文件与纯注释文件应解析为零条目并可原样序列化
+    Document emptyDoc;
+    QVERIFY(SourceDocument::parse(QStringLiteral("sources.list"), QString(),
+                                  &emptyDoc, &error));
+    QCOMPARE(emptyDoc.entries.size(), 0);
+    QCOMPARE(SourceDocument::serialize(emptyDoc), QString());
+
+    // 无法解析的内容给出错误，而不是静默丢弃
+    Document badDoc;
+    QVERIFY(!SourceDocument::parse(QStringLiteral("sources.list.d/bad.list"),
+                                   QStringLiteral("deb only-uri\n"), &badDoc, &error));
+    QVERIFY(!error.isEmpty());
+    QVERIFY(!SourceDocument::parse(QStringLiteral("sources.list.d/bad.sources"),
+                                   QStringLiteral("broken line\n"), &badDoc, &error));
+    QVERIFY(!error.isEmpty());
+
+    const Entry entry = SourceDocument::makeEntry(SourceFormat::Format::Deb822);
+    QCOMPARE(entry.types, QStringLiteral("deb"));
+    QVERIFY(entry.uris.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(SourceFilesTest)

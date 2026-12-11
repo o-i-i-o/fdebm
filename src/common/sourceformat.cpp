@@ -76,10 +76,7 @@ bool splitOneLineTokens(const QString &line, QStringList *tokens, QString *error
                 *error = QStringLiteral("方括号嵌套不合法");
                 return false;
             }
-            if (!current.isEmpty()) {
-                tokens->append(current);
-                current.clear();
-            }
+            // 方括号可能出现在 token 中间（如 cdrom:[label]/），不能据此拆分 token
             inBrackets = true;
             current += ch;
             continue;
@@ -91,8 +88,6 @@ bool splitOneLineTokens(const QString &line, QStringList *tokens, QString *error
             }
             inBrackets = false;
             current += ch;
-            tokens->append(current);
-            current.clear();
             continue;
         }
         if (ch.isSpace() && !inBrackets) {
@@ -327,13 +322,6 @@ QString SourceFormat::displayName(const QString &file)
     return displayName(detect(file));
 }
 
-QString SourceFormat::summary(const QString &file, const QString &content)
-{
-    const Format format = detect(file, content);
-    return QStringLiteral("%1 · %2 个条目")
-            .arg(displayName(format)).arg(entryCount(file, content));
-}
-
 int SourceFormat::entryCount(const QString &file, const QString &content)
 {
     switch (detect(file, content)) {
@@ -343,43 +331,6 @@ int SourceFormat::entryCount(const QString &file, const QString &content)
         return countDeb822Entries(content);
     default:
         return 0;
-    }
-}
-
-QString SourceFormat::newFileTemplate(Format format)
-{
-    switch (format) {
-    case Format::OneLine:
-        return QStringLiteral(
-                    "# 一行式源格式示例：取消注释并按需修改\n"
-                    "# 字段顺序：deb [选项] URI 发行版 [组件...]\n"
-                    "# deb https://example.org/ubuntu stable main contrib\n"
-                    "# deb-src https://example.org/ubuntu stable main\n");
-    case Format::Deb822:
-        return QStringLiteral(
-                    "# deb822 源格式示例：取消注释并按需修改\n"
-                    "# 必填字段：Types、URIs、Suites；空行分隔多个条目\n"
-                    "# Types: deb\n"
-                    "# URIs: https://example.org/ubuntu\n"
-                    "# Suites: stable\n"
-                    "# Components: main contrib\n"
-                    "# Enabled: yes\n");
-    default:
-        return QString();
-    }
-}
-
-QString SourceFormat::editHint(Format format)
-{
-    switch (format) {
-    case Format::OneLine:
-        return QStringLiteral("一行式格式：每行以 deb 或 deb-src 开头，"
-                              "依次填写 [选项]、URI、发行版和组件；# 开头为注释。");
-    case Format::Deb822:
-        return QStringLiteral("deb822 格式：使用“字段名: 值”，必填 Types、URIs、Suites；"
-                              "空行分隔多个条目，缩进行为续行。");
-    default:
-        return QStringLiteral("无法识别源格式，请确认文件扩展名为 .list 或 .sources。");
     }
 }
 

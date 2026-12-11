@@ -6,16 +6,17 @@
 #include <QHeaderView>
 #include <QTimer>
 #include <QApplication>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFont>
-#include <QFontDatabase>
 #include <QFormLayout>
 #include <QGroupBox>
-#include <QInputDialog>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPlainTextEdit>
 #include <QSignalBlocker>
 #include <QSplitter>
+#include <QStackedWidget>
 #include <QStyledItemDelegate>
 #include <QStyle>
 
@@ -294,9 +295,6 @@ void MainWindow::setupUI()
 
     QHBoxLayout *sourceToolbar = new QHBoxLayout();
     sourceToolbar->setSpacing(6);
-    QLabel *sourceTitle = new QLabel("APT 源配置");
-    sourceTitle->setStyleSheet("font-weight: bold;");
-    sourceToolbar->addWidget(sourceTitle);
 
     sourceRefreshButton = new QPushButton("刷新");
     sourceRefreshButton->setObjectName("sourceRefreshButton");
@@ -364,16 +362,137 @@ void MainWindow::setupUI()
     sourceFormatLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     sourceEditorLayout->addWidget(sourceFormatLabel);
 
-    sourceEdit = new QPlainTextEdit();
-    sourceEdit->setObjectName("sourceEdit");
-    // 源配置按行书写，关闭自动换行，避免长 URI 折行后误读空格
-    sourceEdit->setLineWrapMode(QPlainTextEdit::NoWrap);
-    sourceEdit->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    sourceEdit->setPlaceholderText(
-                "选择左侧源文件查看或编辑内容；修改后点击“保存”。\n"
-                "一行式文件使用 deb / deb-src 行，deb822 文件使用 Types / URIs / Suites 字段。\n"
-                "禁用文件会将其重命名为 *.disabled，APT 将不再读取该文件。");
-    sourceEditorLayout->addWidget(sourceEdit);
+    QHBoxLayout *sourceEntryBar = new QHBoxLayout();
+    sourceEntryBar->setSpacing(6);
+    QLabel *sourceEntryLabel = new QLabel("源条目：");
+    sourceEntryBar->addWidget(sourceEntryLabel);
+
+    sourceEntryCombo = new QComboBox();
+    sourceEntryCombo->setObjectName("sourceEntryCombo");
+    sourceEntryCombo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    sourceEntryBar->addWidget(sourceEntryCombo, 1);
+
+    sourceAddEntryButton = new QPushButton("添加条目");
+    sourceAddEntryButton->setObjectName("sourceAddEntryButton");
+    sourceEntryBar->addWidget(sourceAddEntryButton);
+
+    sourceRemoveEntryButton = new QPushButton("删除条目");
+    sourceRemoveEntryButton->setObjectName("sourceRemoveEntryButton");
+    sourceEntryBar->addWidget(sourceRemoveEntryButton);
+    sourceEditorLayout->addLayout(sourceEntryBar);
+
+    sourceFormStack = new QStackedWidget();
+    sourceFormStack->setObjectName("sourceFormStack");
+
+    // 一行式格式：deb [选项] URI 发行版 组件
+    QWidget *oneLineForm = new QWidget();
+    QFormLayout *oneLineLayout = new QFormLayout(oneLineForm);
+    oneLineLayout->setContentsMargins(0, 6, 0, 0);
+    oneLineLayout->setHorizontalSpacing(12);
+    oneLineLayout->setVerticalSpacing(8);
+    oneLineLayout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+
+    sourceOneLineTypeCombo = new QComboBox();
+    sourceOneLineTypeCombo->setObjectName("sourceOneLineTypeCombo");
+    sourceOneLineTypeCombo->addItem("deb（二进制包）", QStringLiteral("deb"));
+    sourceOneLineTypeCombo->addItem("deb-src（源码包）", QStringLiteral("deb-src"));
+    oneLineLayout->addRow("类型：", sourceOneLineTypeCombo);
+
+    sourceOneLineOptionsEdit = new QLineEdit();
+    sourceOneLineOptionsEdit->setObjectName("sourceOneLineOptionsEdit");
+    sourceOneLineOptionsEdit->setPlaceholderText(
+                "如 arch=amd64 signed-by=/usr/share/keyrings/demo.gpg，可留空");
+    oneLineLayout->addRow("选项：", sourceOneLineOptionsEdit);
+
+    sourceOneLineUriEdit = new QLineEdit();
+    sourceOneLineUriEdit->setObjectName("sourceOneLineUriEdit");
+    sourceOneLineUriEdit->setPlaceholderText("如 https://example.org/ubuntu");
+    oneLineLayout->addRow("URI：", sourceOneLineUriEdit);
+
+    sourceOneLineSuiteEdit = new QLineEdit();
+    sourceOneLineSuiteEdit->setObjectName("sourceOneLineSuiteEdit");
+    sourceOneLineSuiteEdit->setPlaceholderText("如 stable、bookworm、jammy");
+    oneLineLayout->addRow("发行版：", sourceOneLineSuiteEdit);
+
+    sourceOneLineComponentsEdit = new QLineEdit();
+    sourceOneLineComponentsEdit->setObjectName("sourceOneLineComponentsEdit");
+    sourceOneLineComponentsEdit->setPlaceholderText("如 main contrib non-free");
+    oneLineLayout->addRow("组件：", sourceOneLineComponentsEdit);
+    sourceFormStack->addWidget(oneLineForm);
+
+    // deb822 格式：Types / URIs / Suites / Components 等字段
+    QWidget *deb822Form = new QWidget();
+    QFormLayout *deb822Layout = new QFormLayout(deb822Form);
+    deb822Layout->setContentsMargins(0, 6, 0, 0);
+    deb822Layout->setHorizontalSpacing(12);
+    deb822Layout->setVerticalSpacing(8);
+    deb822Layout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+
+    sourceDeb822TypesCombo = new QComboBox();
+    sourceDeb822TypesCombo->setObjectName("sourceDeb822TypesCombo");
+    sourceDeb822TypesCombo->setEditable(true);
+    sourceDeb822TypesCombo->setInsertPolicy(QComboBox::NoInsert);
+    sourceDeb822TypesCombo->addItems(QStringList() << "deb" << "deb-src" << "deb deb-src");
+    deb822Layout->addRow("类型：", sourceDeb822TypesCombo);
+
+    sourceDeb822UrisEdit = new QLineEdit();
+    sourceDeb822UrisEdit->setObjectName("sourceDeb822UrisEdit");
+    sourceDeb822UrisEdit->setPlaceholderText("可填写多个 URI，以空格分隔");
+    deb822Layout->addRow("URI：", sourceDeb822UrisEdit);
+
+    sourceDeb822SuitesEdit = new QLineEdit();
+    sourceDeb822SuitesEdit->setObjectName("sourceDeb822SuitesEdit");
+    sourceDeb822SuitesEdit->setPlaceholderText("可填写多个发行版，以空格分隔");
+    deb822Layout->addRow("发行版：", sourceDeb822SuitesEdit);
+
+    sourceDeb822ComponentsEdit = new QLineEdit();
+    sourceDeb822ComponentsEdit->setObjectName("sourceDeb822ComponentsEdit");
+    sourceDeb822ComponentsEdit->setPlaceholderText("如 main restricted universe multiverse");
+    deb822Layout->addRow("组件：", sourceDeb822ComponentsEdit);
+
+    sourceDeb822SignedByEdit = new QLineEdit();
+    sourceDeb822SignedByEdit->setObjectName("sourceDeb822SignedByEdit");
+    sourceDeb822SignedByEdit->setPlaceholderText(
+                "如 /usr/share/keyrings/ubuntu-archive-keyring.gpg，可留空");
+    deb822Layout->addRow("签名密钥：", sourceDeb822SignedByEdit);
+
+    sourceDeb822EnabledCombo = new QComboBox();
+    sourceDeb822EnabledCombo->setObjectName("sourceDeb822EnabledCombo");
+    sourceDeb822EnabledCombo->addItem("默认（不写入）", QString());
+    sourceDeb822EnabledCombo->addItem("yes", QStringLiteral("yes"));
+    sourceDeb822EnabledCombo->addItem("no", QStringLiteral("no"));
+    deb822Layout->addRow("启用：", sourceDeb822EnabledCombo);
+
+    QWidget *extraFieldPanel = new QWidget();
+    QVBoxLayout *extraFieldLayout = new QVBoxLayout(extraFieldPanel);
+    extraFieldLayout->setContentsMargins(0, 0, 0, 0);
+    extraFieldLayout->setSpacing(4);
+
+    sourceDeb822ExtraTable = new QTableWidget(0, 2);
+    sourceDeb822ExtraTable->setObjectName("sourceDeb822ExtraTable");
+    sourceDeb822ExtraTable->setHorizontalHeaderLabels(QStringList() << "字段" << "值");
+    sourceDeb822ExtraTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    sourceDeb822ExtraTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    sourceDeb822ExtraTable->verticalHeader()->setVisible(false);
+    sourceDeb822ExtraTable->setMinimumHeight(90);
+    extraFieldLayout->addWidget(sourceDeb822ExtraTable);
+
+    QHBoxLayout *extraFieldButtons = new QHBoxLayout();
+    extraFieldButtons->setSpacing(6);
+    sourceAddFieldButton = new QPushButton("添加字段");
+    sourceAddFieldButton->setObjectName("sourceAddFieldButton");
+    extraFieldButtons->addWidget(sourceAddFieldButton);
+    sourceRemoveFieldButton = new QPushButton("移除字段");
+    sourceRemoveFieldButton->setObjectName("sourceRemoveFieldButton");
+    extraFieldButtons->addWidget(sourceRemoveFieldButton);
+    extraFieldButtons->addStretch();
+    extraFieldLayout->addLayout(extraFieldButtons);
+
+    deb822Layout->addRow("其他字段：", extraFieldPanel);
+    sourceFormStack->addWidget(deb822Form);
+
+    sourceEditorLayout->addWidget(sourceFormStack, 1);
+
     sourceSplitter->addWidget(sourceEditorPanel);
     sourceSplitter->setStretchFactor(0, 1);
     sourceSplitter->setStretchFactor(1, 2);
@@ -381,7 +500,8 @@ void MainWindow::setupUI()
     sourcesLayout->addWidget(sourceSplitter, 1);
 
     sourceHintLabel = new QLabel(
-                "提示：保存前会按文件格式校验语法。源文件修改只影响 APT 配置，不会自动更新缓存；"
+                "提示：源条目使用表单编辑，文件中的注释与未知字段会原样保留；保存前会按格式校验。"
+                "源文件修改只影响 APT 配置，不会自动更新缓存；"
                 "请到「在线安装」页点击「更新缓存」。所有写入操作均由特权助手完成并需要系统授权。");
     sourceHintLabel->setObjectName("sourceHintLabel");
     sourceHintLabel->setWordWrap(true);
@@ -501,8 +621,55 @@ void MainWindow::setupConnections()
     connect(sourceDeleteButton, &QPushButton::clicked, this, &MainWindow::deleteSourceFile);
     connect(sourceTable, &QTableWidget::itemSelectionChanged,
             this, &MainWindow::onSourceSelectionChanged);
-    connect(sourceEdit, &QPlainTextEdit::textChanged,
-            this, &MainWindow::onSourceContentChanged);
+    connect(sourceEntryCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &MainWindow::onSourceEntryChanged);
+    connect(sourceAddEntryButton, &QPushButton::clicked,
+            this, &MainWindow::addSourceEntry);
+    connect(sourceRemoveEntryButton, &QPushButton::clicked,
+            this, &MainWindow::removeSourceEntry);
+
+    connect(sourceOneLineTypeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &MainWindow::onSourceFormChanged);
+    connect(sourceOneLineOptionsEdit, &QLineEdit::textChanged,
+            this, &MainWindow::onSourceFormChanged);
+    connect(sourceOneLineUriEdit, &QLineEdit::textChanged,
+            this, &MainWindow::onSourceFormChanged);
+    connect(sourceOneLineSuiteEdit, &QLineEdit::textChanged,
+            this, &MainWindow::onSourceFormChanged);
+    connect(sourceOneLineComponentsEdit, &QLineEdit::textChanged,
+            this, &MainWindow::onSourceFormChanged);
+    connect(sourceDeb822TypesCombo, &QComboBox::currentTextChanged,
+            this, &MainWindow::onSourceFormChanged);
+    connect(sourceDeb822UrisEdit, &QLineEdit::textChanged,
+            this, &MainWindow::onSourceFormChanged);
+    connect(sourceDeb822SuitesEdit, &QLineEdit::textChanged,
+            this, &MainWindow::onSourceFormChanged);
+    connect(sourceDeb822ComponentsEdit, &QLineEdit::textChanged,
+            this, &MainWindow::onSourceFormChanged);
+    connect(sourceDeb822SignedByEdit, &QLineEdit::textChanged,
+            this, &MainWindow::onSourceFormChanged);
+    connect(sourceDeb822EnabledCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &MainWindow::onSourceFormChanged);
+    connect(sourceDeb822ExtraTable, &QTableWidget::itemChanged, this,
+            [this](QTableWidgetItem *) { onSourceFormChanged(); });
+    connect(sourceAddFieldButton, &QPushButton::clicked, this, [this]() {
+        if (!m_sourceLoaded || m_currentSourceEntry < 0) {
+            return;
+        }
+        const int row = sourceDeb822ExtraTable->rowCount();
+        sourceDeb822ExtraTable->insertRow(row);
+        sourceDeb822ExtraTable->setItem(row, 0, new QTableWidgetItem());
+        sourceDeb822ExtraTable->setItem(row, 1, new QTableWidgetItem());
+        sourceDeb822ExtraTable->editItem(sourceDeb822ExtraTable->item(row, 0));
+        onSourceFormChanged();
+    });
+    connect(sourceRemoveFieldButton, &QPushButton::clicked, this, [this]() {
+        if (!m_sourceLoaded || sourceDeb822ExtraTable->currentRow() < 0) {
+            return;
+        }
+        sourceDeb822ExtraTable->removeRow(sourceDeb822ExtraTable->currentRow());
+        onSourceFormChanged();
+    });
     connect(sourceManager, &SourceManager::filesListed,
             this, &MainWindow::onSourceFilesListed);
     connect(sourceManager, &SourceManager::fileRead,
@@ -1293,8 +1460,11 @@ void MainWindow::onSourceFilesListed(const QStringList &files, const QString &er
         m_currentSourceFile.clear();
         m_sourceDirty = false;
         m_sourceLoaded = false;
+        m_sourceDocument = SourceDocument::Document();
+        m_currentSourceEntry = -1;
         m_loadingSource = true;
-        sourceEdit->clear();
+        updateSourceEntryCombo();
+        loadSourceEntry(-1);
         m_loadingSource = false;
         updateSourceFormatInfo();
         updateSourceButtons();
@@ -1330,8 +1500,11 @@ void MainWindow::loadSourceFile(const QString &file)
     m_currentSourceFile = file;
     m_sourceDirty = false;
     m_sourceLoaded = false;
+    m_sourceDocument = SourceDocument::Document();
+    m_currentSourceEntry = -1;
     m_loadingSource = true;
-    sourceEdit->clear();
+    updateSourceEntryCombo();
+    loadSourceEntry(-1);
     m_loadingSource = false;
     updateSourceFormatInfo();
     updateSourceButtons();
@@ -1360,14 +1533,218 @@ void MainWindow::onSourceSelectionChanged()
     loadSourceFile(file);
 }
 
-void MainWindow::onSourceContentChanged()
+void MainWindow::onSourceEntryChanged(int index)
 {
-    if (m_loadingSource) {
+    if (m_loadingSource || !m_sourceLoaded || index < 0) {
         return;
+    }
+    syncSourceEntryFromWidgets();
+
+    m_loadingSource = true;
+    m_currentSourceEntry = index;
+    loadSourceEntry(index);
+    m_loadingSource = false;
+    updateSourceFormatInfo();
+    updateSourceButtons();
+}
+
+void MainWindow::addSourceEntry()
+{
+    if (!m_sourceLoaded
+            || (m_sourceDocument.format != SourceFormat::Format::OneLine
+                && m_sourceDocument.format != SourceFormat::Format::Deb822)) {
+        return;
+    }
+    syncSourceEntryFromWidgets();
+    m_sourceDocument.entries.append(SourceDocument::makeEntry(m_sourceDocument.format));
+    m_currentSourceEntry = m_sourceDocument.entries.size() - 1;
+
+    m_loadingSource = true;
+    updateSourceEntryCombo();
+    sourceEntryCombo->setCurrentIndex(m_currentSourceEntry);
+    loadSourceEntry(m_currentSourceEntry);
+    m_loadingSource = false;
+
+    m_sourceDirty = true;
+    updateSourceFormatInfo();
+    updateSourceButtons();
+    if (m_sourceDocument.format == SourceFormat::Format::Deb822) {
+        sourceDeb822UrisEdit->setFocus();
+    } else {
+        sourceOneLineUriEdit->setFocus();
+    }
+}
+
+void MainWindow::removeSourceEntry()
+{
+    const int index = sourceEntryCombo->currentIndex();
+    if (!m_sourceLoaded || index < 0 || index >= m_sourceDocument.entries.size()) {
+        return;
+    }
+    m_sourceDocument.entries.removeAt(index);
+    const int next = qMin(index, m_sourceDocument.entries.size() - 1);
+    m_currentSourceEntry = next;
+
+    m_loadingSource = true;
+    updateSourceEntryCombo();
+    if (next >= 0) {
+        sourceEntryCombo->setCurrentIndex(next);
+    }
+    loadSourceEntry(next);
+    m_loadingSource = false;
+
+    m_sourceDirty = true;
+    updateSourceFormatInfo();
+    updateSourceButtons();
+}
+
+void MainWindow::onSourceFormChanged()
+{
+    if (m_loadingSource || !m_sourceLoaded || m_currentSourceEntry < 0) {
+        return;
+    }
+    syncSourceEntryFromWidgets();
+    if (m_currentSourceEntry < sourceEntryCombo->count()) {
+        const QSignalBlocker blocker(sourceEntryCombo);
+        sourceEntryCombo->setItemText(
+                    m_currentSourceEntry,
+                    SourceDocument::entryLabel(m_sourceDocument, m_currentSourceEntry));
     }
     m_sourceDirty = true;
     updateSourceFormatInfo();
     updateSourceButtons();
+}
+
+void MainWindow::updateSourceEntryCombo()
+{
+    const QSignalBlocker blocker(sourceEntryCombo);
+    sourceEntryCombo->clear();
+    for (int i = 0; i < m_sourceDocument.entries.size(); ++i) {
+        sourceEntryCombo->addItem(SourceDocument::entryLabel(m_sourceDocument, i));
+    }
+    sourceEntryCombo->setEnabled(!m_sourceDocument.entries.isEmpty());
+}
+
+void MainWindow::loadSourceEntry(int index)
+{
+    const bool valid = index >= 0 && index < m_sourceDocument.entries.size();
+    const bool deb822 = m_sourceDocument.format == SourceFormat::Format::Deb822;
+
+    QSignalBlocker blockerOneLineType(sourceOneLineTypeCombo);
+    QSignalBlocker blockerOptions(sourceOneLineOptionsEdit);
+    QSignalBlocker blockerOneLineUri(sourceOneLineUriEdit);
+    QSignalBlocker blockerOneLineSuite(sourceOneLineSuiteEdit);
+    QSignalBlocker blockerOneLineComponents(sourceOneLineComponentsEdit);
+    QSignalBlocker blockerDeb822Types(sourceDeb822TypesCombo);
+    QSignalBlocker blockerDeb822Uris(sourceDeb822UrisEdit);
+    QSignalBlocker blockerDeb822Suites(sourceDeb822SuitesEdit);
+    QSignalBlocker blockerDeb822Components(sourceDeb822ComponentsEdit);
+    QSignalBlocker blockerDeb822SignedBy(sourceDeb822SignedByEdit);
+    QSignalBlocker blockerDeb822Enabled(sourceDeb822EnabledCombo);
+    QSignalBlocker blockerExtraTable(sourceDeb822ExtraTable);
+
+    if (!valid) {
+        sourceOneLineTypeCombo->setCurrentIndex(0);
+        sourceOneLineOptionsEdit->clear();
+        sourceOneLineUriEdit->clear();
+        sourceOneLineSuiteEdit->clear();
+        sourceOneLineComponentsEdit->clear();
+        sourceDeb822TypesCombo->setEditText(QStringLiteral("deb"));
+        sourceDeb822UrisEdit->clear();
+        sourceDeb822SuitesEdit->clear();
+        sourceDeb822ComponentsEdit->clear();
+        sourceDeb822SignedByEdit->clear();
+        sourceDeb822EnabledCombo->setCurrentIndex(0);
+        sourceDeb822ExtraTable->setRowCount(0);
+        setSourceFormEnabled(false);
+        return;
+    }
+
+    const SourceDocument::Entry &entry = m_sourceDocument.entries.at(index);
+    if (deb822) {
+        sourceDeb822TypesCombo->setEditText(entry.types);
+        sourceDeb822UrisEdit->setText(entry.uris);
+        sourceDeb822SuitesEdit->setText(entry.suites);
+        sourceDeb822ComponentsEdit->setText(entry.deb822Components);
+        sourceDeb822SignedByEdit->setText(entry.signedBy);
+        int enabledIndex = sourceDeb822EnabledCombo->findData(entry.enabled);
+        if (enabledIndex < 0) {
+            if (!entry.enabled.isEmpty()) {
+                sourceDeb822EnabledCombo->addItem(entry.enabled, entry.enabled);
+                enabledIndex = sourceDeb822EnabledCombo->count() - 1;
+            } else {
+                enabledIndex = 0;
+            }
+        }
+        sourceDeb822EnabledCombo->setCurrentIndex(enabledIndex);
+        sourceDeb822ExtraTable->setRowCount(entry.extraFields.size());
+        for (int row = 0; row < entry.extraFields.size(); ++row) {
+            sourceDeb822ExtraTable->setItem(
+                        row, 0, new QTableWidgetItem(entry.extraFields.at(row).first));
+            sourceDeb822ExtraTable->setItem(
+                        row, 1, new QTableWidgetItem(entry.extraFields.at(row).second));
+        }
+        sourceFormStack->setCurrentIndex(1);
+    } else {
+        int typeIndex = sourceOneLineTypeCombo->findData(entry.type);
+        sourceOneLineTypeCombo->setCurrentIndex(typeIndex >= 0 ? typeIndex : 0);
+        sourceOneLineOptionsEdit->setText(entry.options);
+        sourceOneLineUriEdit->setText(entry.uri);
+        sourceOneLineSuiteEdit->setText(entry.suite);
+        sourceOneLineComponentsEdit->setText(entry.components);
+        sourceFormStack->setCurrentIndex(0);
+    }
+    setSourceFormEnabled(true);
+}
+
+void MainWindow::syncSourceEntryFromWidgets()
+{
+    if (m_currentSourceEntry < 0
+            || m_currentSourceEntry >= m_sourceDocument.entries.size()) {
+        return;
+    }
+
+    SourceDocument::Entry &entry = m_sourceDocument.entries[m_currentSourceEntry];
+    if (m_sourceDocument.format == SourceFormat::Format::Deb822) {
+        entry.types = sourceDeb822TypesCombo->currentText().trimmed();
+        entry.uris = sourceDeb822UrisEdit->text().trimmed();
+        entry.suites = sourceDeb822SuitesEdit->text().trimmed();
+        entry.deb822Components = sourceDeb822ComponentsEdit->text().trimmed();
+        entry.signedBy = sourceDeb822SignedByEdit->text().trimmed();
+        entry.enabled = sourceDeb822EnabledCombo->currentData().toString();
+        entry.extraFields.clear();
+        for (int row = 0; row < sourceDeb822ExtraTable->rowCount(); ++row) {
+            QTableWidgetItem *nameItem = sourceDeb822ExtraTable->item(row, 0);
+            QTableWidgetItem *valueItem = sourceDeb822ExtraTable->item(row, 1);
+            const QString name = nameItem ? nameItem->text().trimmed() : QString();
+            const QString value = valueItem ? valueItem->text().trimmed() : QString();
+            if (name.isEmpty() && value.isEmpty()) {
+                continue;
+            }
+            entry.extraFields.append(qMakePair(name, value));
+        }
+    } else {
+        entry.type = sourceOneLineTypeCombo->currentData().toString();
+        entry.options = sourceOneLineOptionsEdit->text().trimmed();
+        entry.uri = sourceOneLineUriEdit->text().trimmed();
+        entry.suite = sourceOneLineSuiteEdit->text().trimmed();
+        entry.components = sourceOneLineComponentsEdit->text().trimmed();
+    }
+}
+
+void MainWindow::setSourceFormEnabled(bool enabled)
+{
+    sourceFormStack->setEnabled(enabled);
+    sourceAddFieldButton->setEnabled(enabled
+            && m_sourceDocument.format == SourceFormat::Format::Deb822);
+    sourceRemoveFieldButton->setEnabled(enabled
+            && m_sourceDocument.format == SourceFormat::Format::Deb822);
+}
+
+QString MainWindow::serializedSourceContent()
+{
+    syncSourceEntryFromWidgets();
+    return SourceDocument::serialize(m_sourceDocument);
 }
 
 void MainWindow::saveSourceFile()
@@ -1386,8 +1763,8 @@ void MainWindow::saveSourceFile()
     }
 
     // 保存前在客户端先按格式校验，避免为了一个语法错误触发授权弹窗
+    const QString content = serializedSourceContent();
     QString validationError;
-    const QString content = sourceEdit->toPlainText();
     if (!SourceFormat::validate(m_currentSourceFile, content, &validationError)) {
         showStatusMessage(QString("源文件格式错误: %1").arg(validationError));
         QMessageBox::warning(this, "源文件格式错误", validationError);
@@ -1406,12 +1783,36 @@ void MainWindow::newSourceFile()
         return;
     }
 
-    bool ok = false;
-    QString name = QInputDialog::getText(
-                this, "新建源文件",
-                "文件名（例如 ubuntu.list 或 vendor.sources）：",
-                QLineEdit::Normal, QString(), &ok).trimmed();
-    if (!ok || name.isEmpty()) {
+    QDialog dialog(this);
+    dialog.setWindowTitle("新建源文件");
+    QFormLayout *dialogLayout = new QFormLayout(&dialog);
+    dialogLayout->setHorizontalSpacing(12);
+    dialogLayout->setVerticalSpacing(8);
+
+    QLineEdit *nameEdit = new QLineEdit(&dialog);
+    nameEdit->setPlaceholderText("例如 ubuntu 或 vendor，不含扩展名");
+    dialogLayout->addRow("文件名：", nameEdit);
+
+    QComboBox *formatCombo = new QComboBox(&dialog);
+    formatCombo->addItem("一行式（.list）",
+                         static_cast<int>(SourceFormat::Format::OneLine));
+    formatCombo->addItem("deb822（.sources）",
+                         static_cast<int>(SourceFormat::Format::Deb822));
+    dialogLayout->addRow("格式：", formatCombo);
+
+    QDialogButtonBox *buttons = new QDialogButtonBox(
+                QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    dialogLayout->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+
+    QString name = nameEdit->text().trimmed();
+    if (name.isEmpty()) {
+        QMessageBox::warning(this, "警告", "文件名不能为空");
         return;
     }
     if (name.contains(QLatin1Char('/')) || name.contains(QLatin1Char('\\'))
@@ -1420,17 +1821,27 @@ void MainWindow::newSourceFile()
         return;
     }
 
-    const bool disabled = name.endsWith(QLatin1String(".list.disabled"))
-            || name.endsWith(QLatin1String(".sources.disabled"));
-    if (!disabled && !name.endsWith(QLatin1String(".list"))
-            && !name.endsWith(QLatin1String(".sources"))) {
-        name += QStringLiteral(".list");
+    const SourceFormat::Format format =
+            static_cast<SourceFormat::Format>(formatCombo->currentData().toInt());
+    const bool deb822 = format == SourceFormat::Format::Deb822;
+    bool disabled = false;
+    if (name.endsWith(QLatin1String(".disabled"))) {
+        disabled = true;
+        name.chop(QStringLiteral(".disabled").size());
     }
-    if (isMainSourcePath(name) || isMainSourcePath(
-                disabled ? name.left(name.size() - QStringLiteral(".disabled").size())
-                         : name)) {
-        QMessageBox::warning(this, "警告", "sources.list 是系统预置文件，请直接选择后编辑");
+    if (name.endsWith(QLatin1String(".sources"))) {
+        name.chop(QStringLiteral(".sources").size());
+    } else if (name.endsWith(QLatin1String(".list"))) {
+        name.chop(QStringLiteral(".list").size());
+    }
+    if (name.isEmpty()) {
+        QMessageBox::warning(this, "警告", "文件名不能为空");
         return;
+    }
+
+    name += deb822 ? QStringLiteral(".sources") : QStringLiteral(".list");
+    if (disabled) {
+        name += QStringLiteral(".disabled");
     }
 
     const QString file = QStringLiteral("sources.list.d/") + name;
@@ -1445,11 +1856,16 @@ void MainWindow::newSourceFile()
 
     m_currentSourceFile = file;
     m_sourceLoaded = true;
-    const SourceFormat::Format format = SourceFormat::detect(file);
-    const QString templateContent = SourceFormat::newFileTemplate(format);
-    m_sourceDirty = !templateContent.isEmpty();
+    m_sourceDocument = SourceDocument::Document();
+    m_sourceDocument.format = format;
+    m_sourceDocument.entries.append(SourceDocument::makeEntry(format));
+    m_currentSourceEntry = 0;
+    m_sourceDirty = false;
+
     m_loadingSource = true;
-    sourceEdit->setPlainText(templateContent);
+    updateSourceEntryCombo();
+    sourceEntryCombo->setCurrentIndex(0);
+    loadSourceEntry(0);
     m_loadingSource = false;
     {
         const QSignalBlocker blocker(sourceTable);
@@ -1458,13 +1874,13 @@ void MainWindow::newSourceFile()
     }
     updateSourceFormatInfo();
     updateSourceButtons();
-    sourceEdit->setFocus();
-    if (templateContent.isEmpty()) {
-        showStatusMessage(QString("新建源文件 %1，请输入内容后点击“保存”").arg(file));
+    if (deb822) {
+        sourceDeb822UrisEdit->setFocus();
     } else {
-        showStatusMessage(QString("新建 %1 源文件 %2，请修改模板后点击“保存”")
-                          .arg(SourceFormat::displayName(format), file));
+        sourceOneLineUriEdit->setFocus();
     }
+    showStatusMessage(QString("新建 %1 源文件 %2，请填写条目字段后点击“保存”")
+                      .arg(SourceFormat::displayName(format), file));
 }
 
 void MainWindow::toggleSourceFile()
@@ -1531,19 +1947,54 @@ void MainWindow::onSourceFileRead(const QString &file, const QString &content,
     }
     if (!error.isEmpty()) {
         m_sourceLoaded = false;
-        showStatusMessage(QString("读取 %1 失败: %2").arg(file, error));
+        m_sourceDocument = SourceDocument::Document();
+        m_currentSourceEntry = -1;
+        m_loadingSource = true;
+        updateSourceEntryCombo();
+        loadSourceEntry(-1);
+        m_loadingSource = false;
+        updateSourceFormatInfo();
         updateSourceButtons();
+        showStatusMessage(QString("读取 %1 失败: %2").arg(file, error));
         return;
     }
 
-    m_loadingSource = true;
-    sourceEdit->setPlainText(content);
-    m_loadingSource = false;
+    SourceDocument::Document document;
+    QString parseError;
+    if (!SourceDocument::parse(file, content, &document, &parseError)) {
+        m_sourceLoaded = false;
+        m_sourceDocument = SourceDocument::Document();
+        m_sourceDocument.format = SourceFormat::detect(file, content);
+        m_currentSourceEntry = -1;
+        m_loadingSource = true;
+        updateSourceEntryCombo();
+        loadSourceEntry(-1);
+        m_loadingSource = false;
+        updateSourceFormatInfo();
+        updateSourceButtons();
+        showStatusMessage(QString("解析 %1 失败: %2").arg(file, parseError));
+        QMessageBox::warning(this, "无法解析源文件", parseError);
+        return;
+    }
+
+    m_sourceDocument = document;
     m_sourceDirty = false;
     m_sourceLoaded = true;
+    m_currentSourceEntry = m_sourceDocument.entries.isEmpty() ? -1 : 0;
+    m_loadingSource = true;
+    updateSourceEntryCombo();
+    if (m_currentSourceEntry >= 0) {
+        sourceEntryCombo->setCurrentIndex(m_currentSourceEntry);
+    }
+    loadSourceEntry(m_currentSourceEntry);
+    m_loadingSource = false;
     updateSourceFormatInfo();
     updateSourceButtons();
-    showStatusMessage(QString("已加载 %1").arg(file));
+    if (m_sourceDocument.entries.isEmpty()) {
+        showStatusMessage(QString("已加载 %1，暂无源条目，可点击“添加条目”").arg(file));
+    } else {
+        showStatusMessage(QString("已加载 %1").arg(file));
+    }
 }
 
 void MainWindow::onSourceFileWritten(const QString &file, bool success,
@@ -1571,8 +2022,11 @@ void MainWindow::onSourceFileDeleted(const QString &file, bool success,
             m_currentSourceFile.clear();
             m_sourceDirty = false;
             m_sourceLoaded = false;
+            m_sourceDocument = SourceDocument::Document();
+            m_currentSourceEntry = -1;
             m_loadingSource = true;
-            sourceEdit->clear();
+            updateSourceEntryCombo();
+            loadSourceEntry(-1);
             m_loadingSource = false;
             updateSourceFormatInfo();
         }
@@ -1613,15 +2067,17 @@ void MainWindow::updateSourceFormatInfo()
         return;
     }
 
-    const QString content = sourceEdit->toPlainText();
-    const SourceFormat::Format format =
-            SourceFormat::detect(m_currentSourceFile, content);
-    const bool enabled = !m_currentSourceFile.endsWith(QLatin1String(".disabled"));
+    const QString path = m_currentSourceFile;
+    SourceFormat::Format format = m_sourceDocument.format;
+    if (format == SourceFormat::Format::Unknown) {
+        format = SourceFormat::detect(path);
+    }
+    const int count = m_sourceDocument.entries.size();
+    const bool enabled = !path.endsWith(QLatin1String(".disabled"));
     sourceFormatLabel->setText(
                 QStringLiteral("%1  ·  %2  ·  %3 个条目  ·  %4")
-                .arg(m_currentSourceFile,
-                     SourceFormat::displayName(format))
-                .arg(SourceFormat::entryCount(m_currentSourceFile, content))
+                .arg(path, SourceFormat::displayName(format))
+                .arg(count)
                 .arg(enabled ? QStringLiteral("已启用") : QStringLiteral("已禁用")));
 }
 
@@ -1640,15 +2096,26 @@ void MainWindow::updateSourceButtons()
     }
 
     // 写入类操作期间锁定编辑器与列表，避免保存结果回来前切换文件造成状态错位
+    const bool hasEntry = m_currentSourceEntry >= 0
+            && m_currentSourceEntry < m_sourceDocument.entries.size();
+    const bool structuredFormat = m_sourceDocument.format == SourceFormat::Format::OneLine
+            || m_sourceDocument.format == SourceFormat::Format::Deb822;
+
     sourceTable->setEnabled(!mutating);
-    sourceEdit->setEnabled(!mutating);
-    sourceEdit->setReadOnly(!m_sourceLoaded);
     sourceRefreshButton->setEnabled(!mutating);
     sourceNewButton->setEnabled(!mutating);
     sourceSaveButton->setEnabled(hasFile && m_sourceLoaded && m_sourceDirty && !mutating);
     sourceToggleButton->setEnabled(hasFile && listed && !mutating);
     sourceDeleteButton->setEnabled(hasFile && listed && !mutating
                                    && !isMainSourceFile(m_currentSourceFile));
+    sourceEntryCombo->setEnabled(!mutating && !m_sourceDocument.entries.isEmpty());
+    sourceAddEntryButton->setEnabled(!mutating && m_sourceLoaded && structuredFormat);
+    sourceRemoveEntryButton->setEnabled(!mutating && m_sourceLoaded && hasEntry);
+    sourceFormStack->setEnabled(!mutating && m_sourceLoaded && hasEntry);
+    sourceAddFieldButton->setEnabled(!mutating && m_sourceLoaded && hasEntry
+            && m_sourceDocument.format == SourceFormat::Format::Deb822);
+    sourceRemoveFieldButton->setEnabled(!mutating && m_sourceLoaded && hasEntry
+            && m_sourceDocument.format == SourceFormat::Format::Deb822);
     sourceToggleButton->setText(
                 hasFile && m_currentSourceFile.endsWith(QLatin1String(".disabled"))
                 ? QStringLiteral("启用") : QStringLiteral("禁用"));

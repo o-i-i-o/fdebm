@@ -1,13 +1,16 @@
 #include <QtTest>
 #include <QAbstractButton>
 #include <QApplication>
+#include <QComboBox>
 #include <QGroupBox>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QStackedWidget>
 #include <QTabWidget>
 #include <QTextEdit>
 #include <QTimer>
@@ -425,8 +428,27 @@ void GuiTest::sourceAndAboutPages()
     QVERIFY(sourceTable);
     QCOMPARE(sourceTable->columnCount(), 4);
     QCOMPARE(sourceTable->horizontalHeaderItem(1)->text(), QStringLiteral("格式"));
-    QPlainTextEdit *editor = window.findChild<QPlainTextEdit *>(QStringLiteral("sourceEdit"));
-    QVERIFY(editor);
+
+    // 展示区使用结构化表单，不再直接编辑源文本
+    QVERIFY(!window.findChild<QPlainTextEdit *>(QStringLiteral("sourceEdit")));
+    QComboBox *entryCombo = window.findChild<QComboBox *>(QStringLiteral("sourceEntryCombo"));
+    QVERIFY(entryCombo);
+    QStackedWidget *formStack = window.findChild<QStackedWidget *>(QStringLiteral("sourceFormStack"));
+    QVERIFY(formStack);
+    QCOMPARE(formStack->count(), 2);
+    QLineEdit *oneLineUri = window.findChild<QLineEdit *>(QStringLiteral("sourceOneLineUriEdit"));
+    QVERIFY(oneLineUri);
+    QLineEdit *deb822Uris = window.findChild<QLineEdit *>(QStringLiteral("sourceDeb822UrisEdit"));
+    QVERIFY(deb822Uris);
+    QComboBox *oneLineType = window.findChild<QComboBox *>(QStringLiteral("sourceOneLineTypeCombo"));
+    QVERIFY(oneLineType);
+    QComboBox *deb822Types = window.findChild<QComboBox *>(QStringLiteral("sourceDeb822TypesCombo"));
+    QVERIFY(deb822Types);
+    QTableWidget *extraFields = window.findChild<QTableWidget *>(QStringLiteral("sourceDeb822ExtraTable"));
+    QVERIFY(extraFields);
+    QVERIFY(window.findChild<QPushButton *>(QStringLiteral("sourceAddEntryButton")));
+    QVERIFY(window.findChild<QPushButton *>(QStringLiteral("sourceRemoveEntryButton")));
+
     QLabel *formatLabel = window.findChild<QLabel *>(QStringLiteral("sourceFormatLabel"));
     QVERIFY(formatLabel);
     QLabel *fileCountLabel = window.findChild<QLabel *>(QStringLiteral("sourceFileCountLabel"));
