@@ -55,6 +55,8 @@ public:
     void requestAuthorization();
 
     QString getLastError();
+    // 读取 apt --version 的第一行，用于关于页展示
+    QString aptVersion() const;
     QList<DebPackage> getCurrentPackages() const { return currentPackages; }
     QList<DebPackage> getOnlineSearchResults() const { return onlineSearchResults; }
     // 已安装列表加载期间是否还有一次排队刷新（用于等最终结果再刷新在线状态）

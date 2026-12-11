@@ -6,7 +6,7 @@ set -u
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
 CLIENT=$REPO_DIR/tests/security_client.py
 FAKE_POLKIT=$REPO_DIR/tests/fake_polkit.py
-ALLOW_ALL="org.fdebm.helper.authorize,org.fdebm.helper.install,org.fdebm.helper.remove,org.fdebm.helper.update-cache,org.fdebm.helper.upgrade"
+ALLOW_ALL="org.fdebm.helper.authorize,org.fdebm.helper.install,org.fdebm.helper.remove,org.fdebm.helper.update-cache,org.fdebm.helper.upgrade,org.fdebm.helper.sources"
 
 if ! python3 -c "import gi" >/dev/null 2>&1; then
     echo "SKIP: 需要 python3-gi"
@@ -30,9 +30,12 @@ fi
 WORK=$(mktemp -d)
 STAGING=$WORK/staging
 BAD_STAGING=$WORK/bad-staging
+SOURCES=$WORK/apt
 mkdir -m 0700 "$STAGING"
 mkdir -m 0777 "$BAD_STAGING"
 chmod 0777 "$BAD_STAGING"
+mkdir -m 0755 "$SOURCES"
+mkdir -m 0755 "$SOURCES/sources.list.d"
 
 ADDR=""
 PIDS=()
@@ -68,7 +71,7 @@ start_stack() {
     PIDS+=($!)
 
     DBUS_SYSTEM_BUS_ADDRESS="$ADDR" "$HELPER" --dry-run $extra --staging-dir "$staging" \
-        >"$WORK/helper.log" 2>&1 &
+        --sources-dir "$SOURCES" >"$WORK/helper.log" 2>&1 &
     PIDS+=($!)
 
     local i
@@ -179,6 +182,33 @@ check "接受多架构包名的源安装" \
 check "更新缓存事务完成" python3 "$CLIENT" "$ADDR" update-cache
 check "系统升级事务完成" python3 "$CLIENT" "$ADDR" upgrade
 
+check "读取源文件列表" \
+    python3 "$CLIENT" "$ADDR" source-list
+check "写入主源文件" \
+    python3 "$CLIENT" "$ADDR" source-write sources.list "deb http://example.invalid stable main"
+check "读取刚写入的主源文件" \
+    python3 "$CLIENT" "$ADDR" source-read sources.list example.invalid
+check "写入 sources.list.d 源文件" \
+    python3 "$CLIENT" "$ADDR" source-write sources.list.d/vendor.list "deb http://vendor.invalid stable main"
+check "禁用 sources.list.d 源文件" \
+    python3 "$CLIENT" "$ADDR" source-toggle sources.list.d/vendor.list false
+check "禁用后文件带 .disabled 后缀" \
+    test -f "$SOURCES/sources.list.d/vendor.list.disabled"
+check "启用 sources.list.d 源文件" \
+    python3 "$CLIENT" "$ADDR" source-toggle sources.list.d/vendor.list.disabled true
+check "删除 sources.list.d 源文件" \
+    python3 "$CLIENT" "$ADDR" source-delete sources.list.d/vendor.list
+check "拒绝删除主源文件" \
+    python3 "$CLIENT" "$ADDR" source-reject-delete "不能删除" sources.list
+check "拒绝路径穿越的源文件" \
+    python3 "$CLIENT" "$ADDR" source-reject-write "源文件" "sources.list.d/../evil.list" "deb http://evil.invalid stable main"
+
+printf 'outside source\n' >"$WORK/outside.list"
+ln -s "$WORK/outside.list" "$SOURCES/sources.list.d/link.list"
+check "拒绝通过符号链接写入源文件" \
+    python3 "$CLIENT" "$ADDR" source-reject-write "源文件" "sources.list.d/link.list" "deb http://evil.invalid stable main"
+rm -f "$SOURCES/sources.list.d/link.list"
+
 printf 'swap payload\n' >"$WORK/swap.deb"
 chmod 0644 "$WORK/swap.deb"
 check "授权期间替换为符号链接被拒绝" \
@@ -212,7 +242,8 @@ polkit_subject_ok() {
 polkit_actions_seen() {
     local action
     for action in org.fdebm.helper.install org.fdebm.helper.remove \
-            org.fdebm.helper.update-cache org.fdebm.helper.upgrade; do
+            org.fdebm.helper.update-cache org.fdebm.helper.upgrade \
+            org.fdebm.helper.sources; do
         grep -q "action=$action .*subject=ok" "$WORK/polkit.log" || {
             echo "polkit 日志缺少 $action" >&2
             return 1
@@ -221,7 +252,7 @@ polkit_actions_seen() {
 }
 
 check "polkit subject 与 /proc 一致" polkit_subject_ok
-check "polkit 收到全部四类 action" polkit_actions_seen
+check "polkit 收到全部五类 action" polkit_actions_seen
 
 # ---------- 阶段 A2：启动授权缓存 ----------
 echo "== 阶段 A2：启动授权缓存 =="
@@ -239,6 +270,9 @@ check "其他连接不能复用他人授权" \
 
 # ---------- 阶段 B：拒绝授权，验证 fail-closed ----------
 echo "== 阶段 B：拒绝授权 =="
+rm -f "$SOURCES/sources.list" "$SOURCES/sources.list.disabled"
+printf 'deb http://before.invalid stable main\n' >"$SOURCES/sources.list"
+chmod 0644 "$SOURCES/sources.list"
 start_stack "" 0 "$STAGING" || exit 1
 printf 'denied payload\n' >"$WORK/denied.deb"
 chmod 0644 "$WORK/denied.deb"
@@ -247,6 +281,12 @@ check "未授权时拒绝更新缓存" \
     python3 "$CLIENT" "$ADDR" reject-update-cache "未获得授权"
 check "未授权时拒绝系统升级" \
     python3 "$CLIENT" "$ADDR" reject-upgrade "未获得授权"
+check "未授权时拒绝读取源文件" \
+    python3 "$CLIENT" "$ADDR" source-reject-read "未获得授权" sources.list
+check "未授权时拒绝修改源文件" \
+    python3 "$CLIENT" "$ADDR" source-reject-write "未获得授权" sources.list "deb http://evil.invalid stable main"
+check "未授权时源文件保持不变" \
+    bash -c "grep -qF 'before.invalid' '$SOURCES/sources.list' && ! grep -qF 'evil.invalid' '$SOURCES/sources.list'"
 check "未授权时 subject 仍然一致" polkit_subject_ok
 check "未授权时不产生事务与暂存文件" staging_empty
 

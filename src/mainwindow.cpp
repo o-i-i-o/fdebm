@@ -1,13 +1,23 @@
 #include "mainwindow.h"
+#include "sourcemanager.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QTimer>
 #include <QApplication>
+#include <QFont>
+#include <QInputDialog>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPlainTextEdit>
+#include <QSignalBlocker>
+#include <QSplitter>
 #include <QStyledItemDelegate>
 #include <QStyle>
+
+#ifndef FDEBM_VERSION
+#define FDEBM_VERSION "unknown"
+#endif
 
 namespace {
 
@@ -87,6 +97,12 @@ private:
     }
 };
 
+bool isMainSourcePath(const QString &file)
+{
+    return file == QLatin1String("sources.list")
+            || file == QLatin1String("sources.list.disabled");
+}
+
 bool isMutatingOperation(PackageManager::OperationType type)
 {
     switch (type) {
@@ -105,6 +121,7 @@ bool isMutatingOperation(PackageManager::OperationType type)
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
+    , sourceManager(new SourceManager(this))
     , progressDialog(nullptr)
     , packageManager(new PackageManager(this))
 {
@@ -263,7 +280,125 @@ void MainWindow::setupUI()
     onlineLayout->addWidget(updateHintLabel);
     
     tabWidget->addTab(onlinePage, "在线安装");
-    
+
+    // 第三页：APT 源配置
+    QWidget *sourcesPage = new QWidget();
+    QVBoxLayout *sourcesLayout = new QVBoxLayout(sourcesPage);
+
+    QHBoxLayout *sourceToolbar = new QHBoxLayout();
+    QLabel *sourceTitle = new QLabel("APT 源配置:");
+    sourceTitle->setStyleSheet("font-weight: bold;");
+    sourceToolbar->addWidget(sourceTitle);
+
+    sourceRefreshButton = new QPushButton("刷新");
+    sourceRefreshButton->setObjectName("sourceRefreshButton");
+    sourceToolbar->addWidget(sourceRefreshButton);
+
+    sourceNewButton = new QPushButton("新建");
+    sourceNewButton->setObjectName("sourceNewButton");
+    sourceToolbar->addWidget(sourceNewButton);
+
+    sourceSaveButton = new QPushButton("保存");
+    sourceSaveButton->setObjectName("sourceSaveButton");
+    sourceToolbar->addWidget(sourceSaveButton);
+
+    sourceToggleButton = new QPushButton("禁用");
+    sourceToggleButton->setObjectName("sourceToggleButton");
+    sourceToolbar->addWidget(sourceToggleButton);
+
+    sourceDeleteButton = new QPushButton("删除");
+    sourceDeleteButton->setObjectName("sourceDeleteButton");
+    sourceToolbar->addWidget(sourceDeleteButton);
+    sourceToolbar->addStretch();
+    sourcesLayout->addLayout(sourceToolbar);
+
+    QSplitter *sourceSplitter = new QSplitter(Qt::Horizontal);
+    sourceTable = new QTableWidget();
+    sourceTable->setObjectName("sourceTable");
+    sourceTable->setColumnCount(3);
+    sourceTable->setHorizontalHeaderLabels(QStringList() << "文件" << "状态" << "位置");
+    sourceTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    sourceTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    sourceTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    sourceTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    sourceTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    sourceTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    sourceTable->verticalHeader()->setVisible(false);
+    sourceTable->setAlternatingRowColors(true);
+    sourceSplitter->addWidget(sourceTable);
+
+    sourceEdit = new QPlainTextEdit();
+    sourceEdit->setObjectName("sourceEdit");
+    sourceEdit->setPlaceholderText(
+                "选择左侧源文件查看或编辑内容；修改后点击“保存”。\n"
+                "禁用文件会将其重命名为 *.disabled，APT 将不再读取该文件。");
+    sourceSplitter->addWidget(sourceEdit);
+    sourceSplitter->setStretchFactor(0, 1);
+    sourceSplitter->setStretchFactor(1, 2);
+    sourcesLayout->addWidget(sourceSplitter);
+
+    sourceHintLabel = new QLabel(
+                "提示：源文件修改只影响 APT 配置，不会自动更新缓存；请到「在线安装」页点击「更新缓存」。"
+                "所有写入操作均由特权助手完成并需要系统授权。");
+    sourceHintLabel->setWordWrap(true);
+    sourceHintLabel->setStyleSheet("color: #666;");
+    sourcesLayout->addWidget(sourceHintLabel);
+
+    tabWidget->addTab(sourcesPage, "源配置");
+
+    // 第四页：关于
+    QWidget *aboutPage = new QWidget();
+    QVBoxLayout *aboutLayout = new QVBoxLayout(aboutPage);
+
+    QLabel *aboutTitle = new QLabel("FDEBM DEB 包管理器");
+    QFont titleFont = aboutTitle->font();
+    titleFont.setPointSize(titleFont.pointSize() + 6);
+    titleFont.setBold(true);
+    aboutTitle->setFont(titleFont);
+    aboutLayout->addWidget(aboutTitle);
+
+    QLabel *aboutDescription = new QLabel(
+                "基于 Qt5 的 DEB 包管理器。图形界面以普通用户身份运行，"
+                "安装、卸载、更新与软件源修改通过系统总线交给特权助手，并由 polkit 授权。");
+    aboutDescription->setWordWrap(true);
+    aboutLayout->addWidget(aboutDescription);
+    aboutLayout->addSpacing(12);
+
+    QLabel *programVersionLabel = new QLabel(
+                QStringLiteral("程序版本：%1").arg(QStringLiteral(FDEBM_VERSION)));
+    programVersionLabel->setObjectName("programVersionLabel");
+    aboutLayout->addWidget(programVersionLabel);
+
+    aptVersionLabel = new QLabel("apt 版本：读取中...");
+    aptVersionLabel->setObjectName("aptVersionLabel");
+    aboutLayout->addWidget(aptVersionLabel);
+
+    QLabel *qtVersionLabel = new QLabel(
+                QStringLiteral("Qt 版本：%1").arg(QString::fromLatin1(qVersion())));
+    qtVersionLabel->setObjectName("qtVersionLabel");
+    aboutLayout->addWidget(qtVersionLabel);
+
+    QLabel *authorLabel = new QLabel("作者：惊蛰 <boss@oi-io.cc>");
+    authorLabel->setTextFormat(Qt::PlainText);
+    authorLabel->setObjectName("authorLabel");
+    aboutLayout->addWidget(authorLabel);
+
+    QLabel *linkLabel = new QLabel(
+                "<a href=\"https://github.com/o-i-i-o/fdebm\">"
+                "https://github.com/o-i-i-o/fdebm</a>");
+    linkLabel->setTextFormat(Qt::RichText);
+    linkLabel->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    linkLabel->setOpenExternalLinks(true);
+    linkLabel->setObjectName("projectLinkLabel");
+    aboutLayout->addWidget(linkLabel);
+
+    QLabel *licenseLabel = new QLabel("许可：Apache License 2.0");
+    licenseLabel->setObjectName("licenseLabel");
+    aboutLayout->addWidget(licenseLabel);
+    aboutLayout->addStretch();
+
+    tabWidget->addTab(aboutPage, "关于");
+
     mainLayout->addWidget(tabWidget);
 }
 
@@ -287,7 +422,28 @@ void MainWindow::setupConnections()
     connect(upgradeSystemButton, &QPushButton::clicked, this, &MainWindow::upgradeSystem);
     connect(onlinePackageTable, &QTableWidget::itemSelectionChanged, this, &MainWindow::onOnlinePackageSelectionChanged);
     connect(onlinePackageTable, &QTableWidget::itemChanged, this, &MainWindow::onOnlineItemChanged);
-    
+
+    // APT 源配置页
+    connect(sourceRefreshButton, &QPushButton::clicked, this, &MainWindow::refreshSourceFiles);
+    connect(sourceNewButton, &QPushButton::clicked, this, &MainWindow::newSourceFile);
+    connect(sourceSaveButton, &QPushButton::clicked, this, &MainWindow::saveSourceFile);
+    connect(sourceToggleButton, &QPushButton::clicked, this, &MainWindow::toggleSourceFile);
+    connect(sourceDeleteButton, &QPushButton::clicked, this, &MainWindow::deleteSourceFile);
+    connect(sourceTable, &QTableWidget::itemSelectionChanged,
+            this, &MainWindow::onSourceSelectionChanged);
+    connect(sourceEdit, &QPlainTextEdit::textChanged,
+            this, &MainWindow::onSourceContentChanged);
+    connect(sourceManager, &SourceManager::filesListed,
+            this, &MainWindow::onSourceFilesListed);
+    connect(sourceManager, &SourceManager::fileRead,
+            this, &MainWindow::onSourceFileRead);
+    connect(sourceManager, &SourceManager::fileWritten,
+            this, &MainWindow::onSourceFileWritten);
+    connect(sourceManager, &SourceManager::fileDeleted,
+            this, &MainWindow::onSourceFileDeleted);
+    connect(sourceManager, &SourceManager::fileEnabledChanged,
+            this, &MainWindow::onSourceFileEnabledChanged);
+
     connect(packageManager, &PackageManager::operationStarted, this, &MainWindow::onOperationStarted);
     connect(packageManager, &PackageManager::operationProgress, this, &MainWindow::onOperationProgress);
     connect(packageManager, &PackageManager::operationOutput, this, [this](const QString &output) {
@@ -314,6 +470,8 @@ void MainWindow::setupConnections()
     connect(&m_statusTimer, &QTimer::timeout, this, [this]() {
         statusLabel->setText("就绪");
     });
+
+    updateSourceButtons();
 }
 
 void MainWindow::requestStartupAuthorization()
@@ -839,6 +997,12 @@ void MainWindow::onTabChanged(int index)
             refreshPackageList();
         });
     }
+    else if (index == 2) {
+        refreshSourceFiles();
+    }
+    else if (index == 3) {
+        updateAboutInfo();
+    }
 }
 
 void MainWindow::searchOnlinePackages()
@@ -973,6 +1137,408 @@ QStringList MainWindow::getSelectedOnlinePackages()
     }
     
     return selectedPackages;
+}
+
+QString MainWindow::selectedSourceFile() const
+{
+    const int row = sourceTable->currentRow();
+    if (row < 0) {
+        return QString();
+    }
+    QTableWidgetItem *item = sourceTable->item(row, 0);
+    return item ? item->data(Qt::UserRole).toString() : QString();
+}
+
+bool MainWindow::isMainSourceFile(const QString &file) const
+{
+    return isMainSourcePath(file);
+}
+
+void MainWindow::refreshSourceFiles()
+{
+    if (m_sourceDirty) {
+        const int result = QMessageBox::question(
+                    this, "未保存的修改",
+                    "刷新源文件列表将放弃当前未保存的修改，是否继续？",
+                    QMessageBox::Yes | QMessageBox::No);
+        if (result != QMessageBox::Yes) {
+            return;
+        }
+        m_sourceDirty = false;
+    }
+
+    showStatusMessage("正在读取软件源配置...");
+    updateSourceButtons();
+    sourceManager->listFiles();
+}
+
+void MainWindow::onSourceFilesListed(const QStringList &files, const QString &error)
+{
+    if (!error.isEmpty()) {
+        showStatusMessage(QString("读取源配置失败: %1").arg(error));
+        updateSourceButtons();
+        return;
+    }
+
+    const QString previous = m_currentSourceFile;
+    {
+        const QSignalBlocker blocker(sourceTable);
+        sourceTable->setRowCount(0);
+
+        for (int row = 0; row < files.size(); ++row) {
+            const QString &file = files.at(row);
+            const bool enabled = !file.endsWith(QLatin1String(".disabled"));
+
+            sourceTable->insertRow(row);
+
+            QTableWidgetItem *nameItem = new QTableWidgetItem(file);
+            nameItem->setData(Qt::UserRole, file);
+            nameItem->setFlags(nameItem->flags() & ~Qt::ItemIsEditable);
+            sourceTable->setItem(row, 0, nameItem);
+
+            QTableWidgetItem *statusItem = new QTableWidgetItem(
+                        enabled ? QStringLiteral("已启用") : QStringLiteral("已禁用"));
+            statusItem->setTextAlignment(Qt::AlignCenter);
+            statusItem->setFlags(statusItem->flags() & ~Qt::ItemIsEditable);
+            sourceTable->setItem(row, 1, statusItem);
+
+            QTableWidgetItem *locationItem = new QTableWidgetItem(
+                        isMainSourcePath(file) ? QStringLiteral("主文件")
+                                               : QStringLiteral("sources.list.d"));
+            locationItem->setFlags(locationItem->flags() & ~Qt::ItemIsEditable);
+            sourceTable->setItem(row, 2, locationItem);
+        }
+    }
+
+    if (files.isEmpty()) {
+        m_currentSourceFile.clear();
+        m_sourceDirty = false;
+        m_sourceLoaded = false;
+        m_loadingSource = true;
+        sourceEdit->clear();
+        m_loadingSource = false;
+        updateSourceButtons();
+        showStatusMessage("未找到可管理的软件源文件");
+        return;
+    }
+
+    const QString target = files.contains(previous) ? previous : files.first();
+    selectSourceFile(target);
+    showStatusMessage(QString("共找到 %1 个源文件").arg(files.size()));
+}
+
+void MainWindow::selectSourceFile(const QString &file)
+{
+    for (int row = 0; row < sourceTable->rowCount(); ++row) {
+        QTableWidgetItem *item = sourceTable->item(row, 0);
+        if (!item || item->data(Qt::UserRole).toString() != file) {
+            continue;
+        }
+
+        {
+            const QSignalBlocker blocker(sourceTable);
+            sourceTable->setCurrentCell(row, 0);
+            sourceTable->selectRow(row);
+        }
+        loadSourceFile(file);
+        return;
+    }
+}
+
+void MainWindow::loadSourceFile(const QString &file)
+{
+    m_currentSourceFile = file;
+    m_sourceDirty = false;
+    m_sourceLoaded = false;
+    m_loadingSource = true;
+    sourceEdit->clear();
+    m_loadingSource = false;
+    updateSourceButtons();
+    showStatusMessage(QString("正在读取 %1...").arg(file));
+    sourceManager->readFile(file);
+}
+
+void MainWindow::onSourceSelectionChanged()
+{
+    const QString file = selectedSourceFile();
+    if (file.isEmpty() || file == m_currentSourceFile) {
+        return;
+    }
+
+    if (m_sourceDirty) {
+        const int result = QMessageBox::question(
+                    this, "未保存的修改",
+                    "当前源文件有未保存的修改，切换文件将放弃这些修改，是否继续？",
+                    QMessageBox::Yes | QMessageBox::No);
+        if (result != QMessageBox::Yes) {
+            selectSourceFile(m_currentSourceFile);
+            return;
+        }
+    }
+
+    loadSourceFile(file);
+}
+
+void MainWindow::onSourceContentChanged()
+{
+    if (m_loadingSource) {
+        return;
+    }
+    m_sourceDirty = true;
+    updateSourceButtons();
+}
+
+void MainWindow::saveSourceFile()
+{
+    if (m_currentSourceFile.isEmpty()) {
+        QMessageBox::warning(this, "警告", "请先选择或新建一个源文件");
+        return;
+    }
+    if (!m_sourceLoaded) {
+        QMessageBox::warning(this, "警告", "源文件尚未成功加载，无法保存");
+        return;
+    }
+    if (!m_sourceDirty) {
+        showStatusMessage("没有需要保存的修改");
+        return;
+    }
+
+    showStatusMessage(QString("正在保存 %1...").arg(m_currentSourceFile));
+    sourceManager->writeFile(m_currentSourceFile, sourceEdit->toPlainText());
+    updateSourceButtons();
+}
+
+void MainWindow::newSourceFile()
+{
+    if (m_sourceDirty) {
+        QMessageBox::information(this, "提示", "请先保存当前源文件的修改，再新建文件");
+        return;
+    }
+
+    bool ok = false;
+    QString name = QInputDialog::getText(
+                this, "新建源文件",
+                "文件名（例如 ubuntu.list 或 vendor.sources）：",
+                QLineEdit::Normal, QString(), &ok).trimmed();
+    if (!ok || name.isEmpty()) {
+        return;
+    }
+    if (name.contains(QLatin1Char('/')) || name.contains(QLatin1Char('\\'))
+            || name.startsWith(QLatin1Char('.'))) {
+        QMessageBox::warning(this, "警告", "文件名不能包含路径分隔符或以点开头");
+        return;
+    }
+
+    const bool disabled = name.endsWith(QLatin1String(".list.disabled"))
+            || name.endsWith(QLatin1String(".sources.disabled"));
+    if (!disabled && !name.endsWith(QLatin1String(".list"))
+            && !name.endsWith(QLatin1String(".sources"))) {
+        name += QStringLiteral(".list");
+    }
+    if (isMainSourcePath(name) || isMainSourcePath(
+                disabled ? name.left(name.size() - QStringLiteral(".disabled").size())
+                         : name)) {
+        QMessageBox::warning(this, "警告", "sources.list 是系统预置文件，请直接选择后编辑");
+        return;
+    }
+
+    const QString file = QStringLiteral("sources.list.d/") + name;
+    for (int row = 0; row < sourceTable->rowCount(); ++row) {
+        QTableWidgetItem *item = sourceTable->item(row, 0);
+        if (item && item->data(Qt::UserRole).toString() == file) {
+            selectSourceFile(file);
+            QMessageBox::information(this, "提示", "该源文件已存在，已切换到该文件");
+            return;
+        }
+    }
+
+    m_currentSourceFile = file;
+    m_sourceDirty = false;
+    m_sourceLoaded = true;
+    m_loadingSource = true;
+    sourceEdit->clear();
+    m_loadingSource = false;
+    {
+        const QSignalBlocker blocker(sourceTable);
+        sourceTable->clearSelection();
+        sourceTable->setCurrentCell(-1, -1);
+    }
+    updateSourceButtons();
+    sourceEdit->setFocus();
+    showStatusMessage(QString("新建源文件 %1，请输入内容后点击“保存”").arg(file));
+}
+
+void MainWindow::toggleSourceFile()
+{
+    if (m_currentSourceFile.isEmpty()) {
+        QMessageBox::warning(this, "警告", "请先选择要启用或禁用的源文件");
+        return;
+    }
+    if (m_sourceDirty) {
+        QMessageBox::information(this, "提示", "请先保存当前修改，再切换源文件状态");
+        return;
+    }
+
+    const bool enabled = !m_currentSourceFile.endsWith(QLatin1String(".disabled"));
+    const QString action = enabled ? QStringLiteral("禁用") : QStringLiteral("启用");
+    const int result = QMessageBox::question(
+                this, QStringLiteral("确认%1").arg(action),
+                QStringLiteral("确定要%1源文件 %2 吗？")
+                .arg(action, m_currentSourceFile),
+                QMessageBox::Yes | QMessageBox::No);
+    if (result != QMessageBox::Yes) {
+        return;
+    }
+
+    showStatusMessage(QString("%1源文件 %2...").arg(action, m_currentSourceFile));
+    sourceManager->setFileEnabled(m_currentSourceFile, !enabled);
+    updateSourceButtons();
+}
+
+void MainWindow::deleteSourceFile()
+{
+    if (m_currentSourceFile.isEmpty()) {
+        QMessageBox::warning(this, "警告", "请先选择要删除的源文件");
+        return;
+    }
+    if (isMainSourceFile(m_currentSourceFile)) {
+        QMessageBox::warning(this, "警告", "主源文件 sources.list 不能删除，请改用禁用");
+        return;
+    }
+    if (m_sourceDirty) {
+        QMessageBox::information(this, "提示", "请先保存当前修改，再删除源文件");
+        return;
+    }
+
+    const int result = QMessageBox::question(
+                this, "确认删除",
+                QStringLiteral("确定要删除源文件 %1 吗？助手会保留一份备份。")
+                .arg(m_currentSourceFile),
+                QMessageBox::Yes | QMessageBox::No);
+    if (result != QMessageBox::Yes) {
+        return;
+    }
+
+    showStatusMessage(QString("正在删除 %1...").arg(m_currentSourceFile));
+    sourceManager->deleteFile(m_currentSourceFile);
+    updateSourceButtons();
+}
+
+void MainWindow::onSourceFileRead(const QString &file, const QString &content,
+                                  const QString &error)
+{
+    if (file != m_currentSourceFile) {
+        return;
+    }
+    if (!error.isEmpty()) {
+        m_sourceLoaded = false;
+        showStatusMessage(QString("读取 %1 失败: %2").arg(file, error));
+        updateSourceButtons();
+        return;
+    }
+
+    m_loadingSource = true;
+    sourceEdit->setPlainText(content);
+    m_loadingSource = false;
+    m_sourceDirty = false;
+    m_sourceLoaded = true;
+    updateSourceButtons();
+    showStatusMessage(QString("已加载 %1").arg(file));
+}
+
+void MainWindow::onSourceFileWritten(const QString &file, bool success,
+                                     const QString &message)
+{
+    if (success) {
+        if (file == m_currentSourceFile) {
+            m_sourceDirty = false;
+        }
+        showStatusMessage(message);
+        refreshSourceFiles();
+        return;
+    }
+
+    updateSourceButtons();
+    showStatusMessage(QString("保存失败: %1").arg(message));
+    QMessageBox::warning(this, "保存失败", message);
+}
+
+void MainWindow::onSourceFileDeleted(const QString &file, bool success,
+                                     const QString &message)
+{
+    if (success) {
+        if (file == m_currentSourceFile) {
+            m_currentSourceFile.clear();
+            m_sourceDirty = false;
+            m_sourceLoaded = false;
+            m_loadingSource = true;
+            sourceEdit->clear();
+            m_loadingSource = false;
+        }
+        showStatusMessage(message);
+        refreshSourceFiles();
+        return;
+    }
+
+    updateSourceButtons();
+    showStatusMessage(QString("删除失败: %1").arg(message));
+    QMessageBox::warning(this, "删除失败", message);
+}
+
+void MainWindow::onSourceFileEnabledChanged(const QString &file, const QString &newFile,
+                                            bool success, const QString &message)
+{
+    if (success) {
+        if (file == m_currentSourceFile) {
+            m_currentSourceFile = newFile;
+        }
+        showStatusMessage(message);
+        refreshSourceFiles();
+        return;
+    }
+
+    updateSourceButtons();
+    showStatusMessage(QString("切换状态失败: %1").arg(message));
+    QMessageBox::warning(this, "切换状态失败", message);
+}
+
+void MainWindow::updateSourceButtons()
+{
+    const bool mutating = sourceManager->isMutating();
+    const bool hasFile = !m_currentSourceFile.isEmpty();
+
+    bool listed = false;
+    for (int row = 0; row < sourceTable->rowCount(); ++row) {
+        QTableWidgetItem *item = sourceTable->item(row, 0);
+        if (item && item->data(Qt::UserRole).toString() == m_currentSourceFile) {
+            listed = true;
+            break;
+        }
+    }
+
+    // 写入类操作期间锁定编辑器与列表，避免保存结果回来前切换文件造成状态错位
+    sourceTable->setEnabled(!mutating);
+    sourceEdit->setEnabled(!mutating);
+    sourceEdit->setReadOnly(!m_sourceLoaded);
+    sourceRefreshButton->setEnabled(!mutating);
+    sourceNewButton->setEnabled(!mutating);
+    sourceSaveButton->setEnabled(hasFile && m_sourceLoaded && m_sourceDirty && !mutating);
+    sourceToggleButton->setEnabled(hasFile && listed && !mutating);
+    sourceDeleteButton->setEnabled(hasFile && listed && !mutating
+                                   && !isMainSourceFile(m_currentSourceFile));
+    sourceToggleButton->setText(
+                hasFile && m_currentSourceFile.endsWith(QLatin1String(".disabled"))
+                ? QStringLiteral("启用") : QStringLiteral("禁用"));
+}
+
+void MainWindow::updateAboutInfo()
+{
+    if (m_aptVersionLoaded || !aptVersionLabel) {
+        return;
+    }
+    aptVersionLabel->setText(
+                QStringLiteral("apt 版本：%1").arg(packageManager->aptVersion()));
+    m_aptVersionLoaded = true;
 }
 
 void MainWindow::showStatusMessage(const QString &message, int timeout)

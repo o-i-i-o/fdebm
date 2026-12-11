@@ -62,4 +62,15 @@
     </defaults>
   </action>
 
+  <action id="org.fdebm.helper.sources">
+    <description>修改软件源配置</description>
+    <message>需要身份验证才能修改软件源配置</message>
+    <icon_name>system-software-install</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+  </action>
+
 </policyconfig>

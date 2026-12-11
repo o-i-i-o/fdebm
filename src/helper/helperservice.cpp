@@ -2,6 +2,7 @@
 #include "aptbackend.h"
 #include "localpackages.h"
 #include "packageargs.h"
+#include "sourcefiles.h"
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
@@ -60,9 +61,11 @@ bool readProcessStartTime(quint32 pid, quint64 *startTime)
 }
 }
 
-HelperService::HelperService(AptBackend *backend, QObject *parent)
+HelperService::HelperService(AptBackend *backend, const QString &sourcesBaseDir,
+                             QObject *parent)
     : QObject(parent)
     , m_backend(backend)
+    , m_sourcesBaseDir(sourcesBaseDir)
     , m_authorizer(this)
 {
     connect(m_backend, &AptBackend::output, this, &HelperService::onBackendOutput);
@@ -266,6 +269,153 @@ bool HelperService::Authorize()
     return true;
 }
 
+QStringList HelperService::ListSourceFiles()
+{
+    if (!calledFromDBus()) {
+        return QStringList();
+    }
+
+    setDelayedReply(true);
+    const QDBusMessage call = message();
+
+    QString error;
+    const QStringList files = SourceFiles::list(m_sourcesBaseDir, &error);
+    if (!error.isEmpty()) {
+        sendError(call, QLatin1String(kErrorInvalidArgument), error);
+        return QStringList();
+    }
+
+    sendReply(call, QVariantList{QVariant(files)});
+    return QStringList();
+}
+
+QString HelperService::ReadSourceFile(const QString &file)
+{
+    if (!calledFromDBus()) {
+        return QString();
+    }
+
+    setDelayedReply(true);
+    const QDBusMessage call = message();
+    const QString sender = call.service();
+
+    QString normalized;
+    QString error;
+    if (!SourceFiles::normalizePath(file, &normalized, &error)) {
+        sendError(call, QLatin1String(kErrorInvalidArgument), error);
+        return QString();
+    }
+
+    // 源文件可能包含私有仓库凭据，读取内容也要求授权；文件列表仍可公开读取
+    handleSourceOperation(call, sender,
+                          [this, normalized](QString *operationError,
+                                             QVariantList *reply) {
+        QString content;
+        if (!SourceFiles::read(m_sourcesBaseDir, normalized, &content, operationError)) {
+            return false;
+        }
+        *reply = QVariantList{content};
+        return true;
+    });
+    return QString();
+}
+
+bool HelperService::WriteSourceFile(const QString &file, const QString &content)
+{
+    if (!calledFromDBus()) {
+        return false;
+    }
+
+    setDelayedReply(true);
+    const QDBusMessage call = message();
+    const QString sender = call.service();
+
+    QString normalized;
+    QString error;
+    if (!SourceFiles::normalizePath(file, &normalized, &error)
+            || !SourceFiles::validateContent(content, &error)) {
+        sendError(call, QLatin1String(kErrorInvalidArgument), error);
+        return false;
+    }
+
+    handleSourceOperation(call, sender,
+                          [this, normalized, content](QString *operationError,
+                                                      QVariantList *reply) {
+        if (!SourceFiles::write(m_sourcesBaseDir, normalized, content, false,
+                                operationError)) {
+            return false;
+        }
+        *reply = QVariantList{true};
+        return true;
+    });
+    return true;
+}
+
+bool HelperService::DeleteSourceFile(const QString &file)
+{
+    if (!calledFromDBus()) {
+        return false;
+    }
+
+    setDelayedReply(true);
+    const QDBusMessage call = message();
+    const QString sender = call.service();
+
+    QString normalized;
+    QString error;
+    if (!SourceFiles::normalizePath(file, &normalized, &error)) {
+        sendError(call, QLatin1String(kErrorInvalidArgument), error);
+        return false;
+    }
+    if (SourceFiles::isMainFile(normalized)) {
+        sendError(call, QLatin1String(kErrorInvalidArgument),
+                  QStringLiteral("主源文件 sources.list 不能删除，请改用禁用"));
+        return false;
+    }
+
+    handleSourceOperation(call, sender,
+                          [this, normalized](QString *operationError,
+                                             QVariantList *reply) {
+        if (!SourceFiles::remove(m_sourcesBaseDir, normalized, false, operationError)) {
+            return false;
+        }
+        *reply = QVariantList{true};
+        return true;
+    });
+    return true;
+}
+
+QString HelperService::SetSourceFileEnabled(const QString &file, bool enabled)
+{
+    if (!calledFromDBus()) {
+        return QString();
+    }
+
+    setDelayedReply(true);
+    const QDBusMessage call = message();
+    const QString sender = call.service();
+
+    QString normalized;
+    QString error;
+    if (!SourceFiles::normalizePath(file, &normalized, &error)) {
+        sendError(call, QLatin1String(kErrorInvalidArgument), error);
+        return QString();
+    }
+
+    handleSourceOperation(call, sender,
+                          [this, normalized, enabled](QString *operationError,
+                                                      QVariantList *reply) {
+        QString newFile;
+        if (!SourceFiles::setEnabled(m_sourcesBaseDir, normalized, enabled,
+                                     &newFile, operationError)) {
+            return false;
+        }
+        *reply = QVariantList{newFile};
+        return true;
+    });
+    return QString();
+}
+
 bool HelperService::Cancel(const QString &transaction)
 {
     if (!calledFromDBus()) {
@@ -431,6 +581,91 @@ void HelperService::onNameOwnerChanged(const QString &name, const QString &oldOw
     for (const QString &transaction : transactions) {
         m_backend->cancel(transaction);
         m_destinations.remove(transaction);
+    }
+}
+
+void HelperService::handleSourceOperation(
+        const QDBusMessage &call, const QString &sender,
+        const std::function<bool(QString *, QVariantList *)> &operation)
+{
+    if (sender.isEmpty()) {
+        sendError(call, QLatin1String(kErrorNotAuthorized),
+                  QStringLiteral("无法确定调用方身份"));
+        return;
+    }
+
+    const auto runOperation = [this, call, operation]() {
+        if (m_backend->isBusy()) {
+            sendError(call, QLatin1String(kErrorBusy),
+                      QStringLiteral("已有操作正在进行"));
+            return;
+        }
+
+        QString error;
+        QVariantList reply;
+        if (!operation(&error, &reply)) {
+            sendError(call, QLatin1String(kErrorInvalidArgument),
+                      error.isEmpty() ? QStringLiteral("源文件操作失败") : error);
+            return;
+        }
+        sendReply(call, reply);
+    };
+
+    if (m_sessionAuthorized.contains(sender)) {
+        runOperation();
+        return;
+    }
+
+    if (m_pendingSenders.contains(sender) || m_preparingSenders.contains(sender)
+            || m_authorizingSenders.contains(sender)) {
+        sendError(call, QLatin1String(kErrorBusy),
+                  QStringLiteral("已有请求正在等待授权"));
+        return;
+    }
+    if (m_backend->isBusy()) {
+        sendError(call, QLatin1String(kErrorBusy), QStringLiteral("已有操作正在进行"));
+        return;
+    }
+    if (m_pendingSenders.size() >= kMaxPendingAuthorizations) {
+        sendError(call, QLatin1String(kErrorBusy),
+                  QStringLiteral("等待授权的请求过多，请稍后重试"));
+        return;
+    }
+
+    QDBusConnectionInterface *busInterface = QDBusConnection::systemBus().interface();
+    const uint pid = busInterface ? busInterface->servicePid(sender) : 0u;
+    quint64 startTime = 0;
+    if (pid == 0 || !readProcessStartTime(pid, &startTime)) {
+        sendError(call, QLatin1String(kErrorNotAuthorized),
+                  QStringLiteral("无法确定调用方进程身份"));
+        return;
+    }
+
+    m_pendingSenders.insert(sender);
+
+    m_authorizer.check(QStringLiteral("org.fdebm.helper.sources"), pid, startTime,
+                       [this, call, sender, runOperation](bool authorized,
+                                                          const QString &error) {
+        m_pendingSenders.remove(sender);
+
+        if (m_disconnectedSenders.remove(sender)) {
+            return;
+        }
+
+        if (!authorized) {
+            sendError(call, QLatin1String(kErrorNotAuthorized),
+                      error.isEmpty() ? QStringLiteral("未获得授权") : error);
+            return;
+        }
+
+        runOperation();
+    });
+}
+
+void HelperService::sendReply(const QDBusMessage &call, const QVariantList &arguments)
+{
+    if (!QDBusConnection::systemBus().send(call.createReply(arguments))) {
+        qWarning() << "发送 D-Bus 回复失败:" << QDBusConnection::systemBus().lastError().message();
     }
 }
 

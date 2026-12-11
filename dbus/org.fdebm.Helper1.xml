@@ -35,6 +35,29 @@
       <arg name="authorized" type="b" direction="out"/>
     </method>
 
+    <!-- APT 源配置：列表/读取只暴露 /etc/apt 下的固定文件，写入类操作需授权 -->
+    <method name="ListSourceFiles">
+      <arg name="files" type="as" direction="out"/>
+    </method>
+    <method name="ReadSourceFile">
+      <arg name="file" type="s" direction="in"/>
+      <arg name="content" type="s" direction="out"/>
+    </method>
+    <method name="WriteSourceFile">
+      <arg name="file" type="s" direction="in"/>
+      <arg name="content" type="s" direction="in"/>
+      <arg name="written" type="b" direction="out"/>
+    </method>
+    <method name="DeleteSourceFile">
+      <arg name="file" type="s" direction="in"/>
+      <arg name="deleted" type="b" direction="out"/>
+    </method>
+    <method name="SetSourceFileEnabled">
+      <arg name="file" type="s" direction="in"/>
+      <arg name="enabled" type="b" direction="in"/>
+      <arg name="newFile" type="s" direction="out"/>
+    </method>
+
     <signal name="Output">
       <arg name="transaction" type="s"/>
       <arg name="text" type="s"/>

@@ -24,6 +24,14 @@
   disconnect                         事务发起方断开后，助手应释放事务
   authorize                          请求启动授权，预期成功
   authorize-then-update              同一连接授权后更新缓存，验证授权缓存复用
+  source-list                        读取源文件列表，预期成功
+  source-read <file> <关键字>        读取源文件，预期内容包含关键字
+  source-reject-read <关键字> <file> 读取源文件，预期被拒绝
+  source-write <file> <内容>         写入源文件，预期成功
+  source-reject-write <关键字> <file> <内容>  写入源文件，预期被拒绝
+  source-toggle <file> <true|false>  启用/禁用源文件，预期成功
+  source-delete <file>               删除源文件，预期成功
+  source-reject-delete <关键字> <file>  删除源文件，预期被拒绝
 """
 import os
 import sys
@@ -187,6 +195,94 @@ def cmd_authorize_then_update(client):
         return fail("启动授权未通过")
     # 同一个 D-Bus 连接上的后续操作应复用助手缓存，不再单独请求 update-cache 授权
     return cmd_accept(client, "UpdateCache", None)
+
+
+def source_call(client, method, params):
+    try:
+        reply = client.conn.call_sync(BUS_NAME, BUS_PATH, IFACE, method, params, None,
+                                      Gio.DBusCallFlags.NONE, 60000, None)
+        return reply.unpack(), None
+    except GLib.Error as exc:
+        print("ERROR", exc.message, flush=True)
+        return None, exc.message
+
+
+def cmd_source_list(client):
+    reply, error = source_call(client, "ListSourceFiles", None)
+    if error:
+        return fail("读取源文件列表失败: %s" % error)
+    files = reply[0]
+    print("FILES", " ".join(files), flush=True)
+    return ok("源文件列表")
+
+
+def cmd_source_read(client, path, expected):
+    reply, error = source_call(client, "ReadSourceFile", GLib.Variant("(s)", (path,)))
+    if error:
+        return fail("读取源文件失败: %s" % error)
+    content = reply[0]
+    print("CONTENT", content.replace("\n", " "), flush=True)
+    if expected not in content:
+        return fail("源文件内容未包含 %r" % expected)
+    return ok("读取源文件")
+
+
+def cmd_source_reject_read(client, path, substring):
+    reply, error = source_call(client, "ReadSourceFile", GLib.Variant("(s)", (path,)))
+    if not error:
+        return fail("预期拒绝读取，但调用成功: %r" % (reply,))
+    if substring not in error:
+        return fail("错误信息未包含 %r: %s" % (substring, error))
+    return ok(substring)
+
+
+def cmd_source_write(client, path, content):
+    reply, error = source_call(client, "WriteSourceFile",
+                               GLib.Variant("(ss)", (path, content)))
+    if error:
+        return fail("写入源文件失败: %s" % error)
+    if reply[0] is not True:
+        return fail("写入源文件未返回成功")
+    return ok("写入源文件")
+
+
+def cmd_source_reject_write(client, path, content, substring):
+    reply, error = source_call(client, "WriteSourceFile",
+                               GLib.Variant("(ss)", (path, content)))
+    if not error:
+        return fail("预期拒绝写入，但调用成功: %r" % (reply,))
+    if substring not in error:
+        return fail("错误信息未包含 %r: %s" % (substring, error))
+    return ok(substring)
+
+
+def cmd_source_toggle(client, path, enabled):
+    reply, error = source_call(client, "SetSourceFileEnabled",
+                               GLib.Variant("(sb)", (path, enabled)))
+    if error:
+        return fail("切换源文件状态失败: %s" % error)
+    print("NEWFILE", reply[0], flush=True)
+    return ok("切换源文件状态")
+
+
+def cmd_source_delete(client, path):
+    reply, error = source_call(client, "DeleteSourceFile",
+                               GLib.Variant("(s)", (path,)))
+    if error:
+        return fail("删除源文件失败: %s" % error)
+    if reply[0] is not True:
+        return fail("删除源文件未返回成功")
+    return ok("删除源文件")
+
+
+def cmd_source_reject_delete(client, path, substring):
+    reply, error = source_call(client, "DeleteSourceFile",
+                               GLib.Variant("(s)", (path,)))
+    if not error:
+        return fail("预期拒绝删除，但调用成功: %r" % (reply,))
+    if substring not in error:
+        return fail("错误信息未包含 %r: %s" % (substring, error))
+    return ok(substring)
 
 
 def expect_error(client, method, params, substring):
@@ -541,6 +637,22 @@ def main(argv):
         return cmd_cancel_missing(argv[1])
     if command == "disconnect" and len(argv) == 3:
         return cmd_disconnect(argv[1])
+    if command == "source-list" and len(argv) == 3:
+        return cmd_source_list(client)
+    if command == "source-read" and len(argv) == 5:
+        return cmd_source_read(client, argv[3], argv[4])
+    if command == "source-reject-read" and len(argv) == 5:
+        return cmd_source_reject_read(client, argv[4], argv[3])
+    if command == "source-write" and len(argv) == 5:
+        return cmd_source_write(client, argv[3], argv[4])
+    if command == "source-reject-write" and len(argv) == 6:
+        return cmd_source_reject_write(client, argv[4], argv[5], argv[3])
+    if command == "source-toggle" and len(argv) == 5:
+        return cmd_source_toggle(client, argv[3], argv[4].lower() == "true")
+    if command == "source-delete" and len(argv) == 4:
+        return cmd_source_delete(client, argv[3])
+    if command == "source-reject-delete" and len(argv) == 5:
+        return cmd_source_reject_delete(client, argv[4], argv[3])
     return fail("未知命令: %s" % " ".join(argv[2:]))
 
 

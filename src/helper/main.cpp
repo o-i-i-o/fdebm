@@ -14,6 +14,21 @@ int main(int argc, char *argv[])
     const QStringList arguments = app.arguments();
     const bool dryRun = arguments.contains(QStringLiteral("--dry-run"));
 
+    QString sourcesDir = QStringLiteral("/etc/apt");
+    const int sourcesIndex = arguments.indexOf(QStringLiteral("--sources-dir"));
+    if (sourcesIndex >= 0) {
+        if (sourcesIndex + 1 >= arguments.size()
+            || arguments.at(sourcesIndex + 1).startsWith(QLatin1String("--"))) {
+            qCritical() << "--sources-dir 需要一个目录参数";
+            return 1;
+        }
+        sourcesDir = arguments.at(sourcesIndex + 1);
+        if (!sourcesDir.startsWith(QLatin1Char('/'))) {
+            qCritical() << "--sources-dir 必须是绝对路径";
+            return 1;
+        }
+    }
+
     QString stagingDir;
     const int stagingIndex = arguments.indexOf(QStringLiteral("--staging-dir"));
     if (stagingIndex >= 0) {
@@ -48,7 +63,7 @@ int main(int argc, char *argv[])
     backend.setDryRunDelayMs(dryRunDelayMs);
     backend.setStagingDir(stagingDir);
 
-    HelperService service(&backend);
+    HelperService service(&backend, sourcesDir);
 
     QDBusConnection bus = QDBusConnection::systemBus();
     if (!bus.isConnected()) {

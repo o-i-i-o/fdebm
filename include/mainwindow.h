@@ -16,6 +16,9 @@
 #include "packagemanager.h"
 #include "operationprogressdialog.h"
 
+class SourceManager;
+class QPlainTextEdit;
+
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -54,6 +57,21 @@ private slots:
     QStringList getSelectedOnlinePackages();
     void onTabChanged(int index);
 
+    // APT 源配置页
+    void refreshSourceFiles();
+    void onSourceSelectionChanged();
+    void saveSourceFile();
+    void newSourceFile();
+    void toggleSourceFile();
+    void deleteSourceFile();
+    void onSourceFilesListed(const QStringList &files, const QString &error);
+    void onSourceFileRead(const QString &file, const QString &content, const QString &error);
+    void onSourceFileWritten(const QString &file, bool success, const QString &message);
+    void onSourceFileDeleted(const QString &file, bool success, const QString &message);
+    void onSourceFileEnabledChanged(const QString &file, const QString &newFile,
+                                    bool success, const QString &message);
+    void onSourceContentChanged();
+
 private:
     void setupUI();
     void setupConnections();
@@ -61,6 +79,12 @@ private:
     void showStatusMessage(const QString &message, int timeout = 5000);
     // 已安装列表最终刷新完成后，用最新 currentPackages 重跑一次在线搜索
     void refreshOnlineInstalledStatus();
+    void updateSourceButtons();
+    void selectSourceFile(const QString &file);
+    void loadSourceFile(const QString &file);
+    void updateAboutInfo();
+    QString selectedSourceFile() const;
+    bool isMainSourceFile(const QString &file) const;
     
     QTabWidget *tabWidget;
     QTableWidget *packageTable;
@@ -83,7 +107,27 @@ private:
     QCheckBox *distUpgradeCheckbox;
     QTableWidget *onlinePackageTable;
     QList<DebPackage> currentOnlinePackages;
-    
+
+    // APT 源配置页
+    SourceManager *sourceManager;
+    QTableWidget *sourceTable;
+    QPlainTextEdit *sourceEdit;
+    QPushButton *sourceRefreshButton;
+    QPushButton *sourceNewButton;
+    QPushButton *sourceSaveButton;
+    QPushButton *sourceToggleButton;
+    QPushButton *sourceDeleteButton;
+    QLabel *sourceHintLabel;
+    QString m_currentSourceFile;
+    bool m_sourceDirty = false;
+    bool m_loadingSource = false;
+    // 读取成功前禁止编辑/保存，避免把空编辑器内容覆盖到读取失败的源文件
+    bool m_sourceLoaded = false;
+
+    // 关于页
+    QLabel *aptVersionLabel;
+    bool m_aptVersionLoaded = false;
+
     // 操作进度对话框
     QPointer<OperationProgressDialog> progressDialog;
     

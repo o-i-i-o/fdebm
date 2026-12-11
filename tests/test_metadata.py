@@ -53,8 +53,9 @@ def test_polkit_policy():
         "org.fdebm.helper.remove",
         "org.fdebm.helper.update-cache",
         "org.fdebm.helper.upgrade",
+        "org.fdebm.helper.sources",
     }
-    check(set(actions) == expected, "polkit 策略包含且仅包含五个 helper action")
+    check(set(actions) == expected, "polkit 策略包含且仅包含六个 helper action")
 
     for action_id, action in actions.items():
         defaults = action.find("defaults")
@@ -180,13 +181,25 @@ def test_dbus_interface():
             (arg.get("type"), arg.get("direction")) for arg in method.findall("arg")]
     expected_methods = {
         "InstallLocalPackages", "InstallPackages", "RemovePackages", "UpdateCache",
-        "Upgrade", "AutoRemove", "Cancel", "Authorize",
+        "Upgrade", "AutoRemove", "Cancel", "Authorize", "ListSourceFiles",
+        "ReadSourceFile", "WriteSourceFile", "DeleteSourceFile",
+        "SetSourceFileEnabled",
     }
     check(set(methods) == expected_methods, "接口方法集合与实现一致")
     check(methods.get("Cancel") == [("s", "in"), ("b", "out")],
           "Cancel 的参数为 (s) -> b")
     check(methods.get("Authorize") == [("b", "out")],
           "Authorize 的参数为 () -> b")
+    check(methods.get("ListSourceFiles") == [("as", "out")],
+          "ListSourceFiles 的参数为 () -> as")
+    check(methods.get("ReadSourceFile") == [("s", "in"), ("s", "out")],
+          "ReadSourceFile 的参数为 (s) -> s")
+    check(methods.get("WriteSourceFile") == [("s", "in"), ("s", "in"), ("b", "out")],
+          "WriteSourceFile 的参数为 (ss) -> b")
+    check(methods.get("DeleteSourceFile") == [("s", "in"), ("b", "out")],
+          "DeleteSourceFile 的参数为 (s) -> b")
+    check(methods.get("SetSourceFileEnabled") == [("s", "in"), ("b", "in"), ("s", "out")],
+          "SetSourceFileEnabled 的参数为 (sb) -> s")
 
     signals = {}
     for signal in iface.findall("signal"):

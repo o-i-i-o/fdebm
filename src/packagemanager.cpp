@@ -642,6 +642,32 @@ QString PackageManager::getLastError()
     return m_lastError;
 }
 
+QString PackageManager::aptVersion() const
+{
+    if (m_aptPath.isEmpty()) {
+        return QStringLiteral("不可用（未找到 apt）");
+    }
+
+    QProcess process;
+    process.setProcessEnvironment(readOnlyEnvironment());
+    process.start(m_aptPath, QStringList{QStringLiteral("--version")});
+    if (!process.waitForStarted(3000)) {
+        return QStringLiteral("无法启动 apt --version");
+    }
+    if (!process.waitForFinished(3000)) {
+        process.kill();
+        return QStringLiteral("读取 apt 版本超时");
+    }
+
+    const QString output = QString::fromLocal8Bit(process.readAllStandardOutput()).trimmed();
+    const QString firstLine = output.section(QLatin1Char('\n'), 0, 0).trimmed();
+    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0
+            || firstLine.isEmpty()) {
+        return QStringLiteral("无法读取 apt 版本");
+    }
+    return firstLine;
+}
+
 DebPackage PackageManager::parseDpkgLine(const QString &line)
 {
     DebPackage pkg;

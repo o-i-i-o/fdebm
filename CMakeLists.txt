@@ -25,6 +25,7 @@ set(SOURCES
     src/main.cpp
     src/packagemanager.cpp
     src/helperclient.cpp
+    src/sourcemanager.cpp
     src/mainwindow.cpp
     src/operationprogressdialog.cpp
     src/common/programpaths.cpp
@@ -34,6 +35,7 @@ set(HEADERS
     include/operationresult.h
     include/packagemanager.h
     include/helperclient.h
+    include/sourcemanager.h
     include/mainwindow.h
     include/operationprogressdialog.h
     src/common/programpaths.h
@@ -53,6 +55,7 @@ set(HELPER_SOURCES
     src/helper/helperservice.cpp
     src/helper/localpackages.cpp
     src/helper/polkitauthorizer.cpp
+    src/helper/sourcefiles.cpp
     src/common/packageargs.cpp
     src/common/programpaths.cpp
     src/common/proxyconfig.cpp
@@ -64,6 +67,7 @@ set(HELPER_HEADERS
     src/helper/helperservice.h
     src/helper/localpackages.h
     src/helper/polkitauthorizer.h
+    src/helper/sourcefiles.h
     src/common/packageargs.h
     src/common/programpaths.h
     src/common/proxyconfig.h
@@ -110,16 +114,28 @@ if(BUILD_TESTING)
         src/mainwindow.cpp
         src/packagemanager.cpp
         src/helperclient.cpp
+        src/sourcemanager.cpp
         src/operationprogressdialog.cpp
         src/common/programpaths.cpp
         include/mainwindow.h
         include/packagemanager.h
         include/helperclient.h
+        include/sourcemanager.h
         include/operationprogressdialog.h
     )
     target_include_directories(gui_tests PRIVATE include src/common)
     target_link_libraries(gui_tests Qt5::Widgets Qt5::DBus Qt5::Test)
+    target_compile_definitions(gui_tests PRIVATE FDEBM_VERSION="${PROJECT_VERSION}")
     add_test(NAME gui_interaction COMMAND gui_tests)
+
+    add_executable(sourcefiles_tests
+        tests/test_sourcefiles.cpp
+        src/helper/sourcefiles.cpp
+        src/helper/sourcefiles.h
+    )
+    target_include_directories(sourcefiles_tests PRIVATE src/helper)
+    target_link_libraries(sourcefiles_tests Qt5::Core Qt5::Test)
+    add_test(NAME sourcefiles COMMAND sourcefiles_tests)
 
     add_executable(helperclient_tests
         tests/test_helperclient.cpp

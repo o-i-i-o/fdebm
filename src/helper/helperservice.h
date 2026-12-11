@@ -7,6 +7,7 @@
 #include <QObject>
 #include <QSet>
 #include <QStringList>
+#include <QVariantList>
 #include <functional>
 
 #include "polkitauthorizer.h"
@@ -19,7 +20,9 @@ class HelperService : public QObject, public QDBusContext
     Q_CLASSINFO("D-Bus Interface", "org.fdebm.Helper1")
 
 public:
-    explicit HelperService(AptBackend *backend, QObject *parent = nullptr);
+    explicit HelperService(AptBackend *backend,
+                           const QString &sourcesBaseDir = QStringLiteral("/etc/apt"),
+                           QObject *parent = nullptr);
 
 public slots:
     QString InstallLocalPackages(const QStringList &paths);
@@ -32,6 +35,13 @@ public slots:
     // 启动授权：成功后按调用方 D-Bus 连接缓存，后续特权操作复用
     bool Authorize();
 
+    // APT 源配置：读取不需要提权；写入/删除/启禁用统一走 polkit 授权
+    QStringList ListSourceFiles();
+    QString ReadSourceFile(const QString &file);
+    bool WriteSourceFile(const QString &file, const QString &content);
+    bool DeleteSourceFile(const QString &file);
+    QString SetSourceFileEnabled(const QString &file, bool enabled);
+
 signals:
     // 仅用于接口声明；实际发送走 sendSignal() 的单播路径
     void Output(const QString &transaction, const QString &text);
@@ -42,6 +52,9 @@ private:
                        const std::function<QString()> &startOperation);
     void handleAuthorized(const QDBusMessage &call, const QString &sender, const QString &action,
                           const std::function<QString()> &startOperation);
+    void handleSourceOperation(const QDBusMessage &call, const QString &sender,
+                               const std::function<bool(QString *, QVariantList *)> &operation);
+    void sendReply(const QDBusMessage &call, const QVariantList &arguments);
     void sendError(const QDBusMessage &call, const QString &name, const QString &message);
     void onBackendOutput(const QString &transaction, const QString &text);
     void onBackendFinished(const QString &transaction, int exitCode, const QString &message);
@@ -50,6 +63,7 @@ private:
                             const QString &newOwner);
 
     AptBackend *m_backend;
+    QString m_sourcesBaseDir;
     PolkitAuthorizer m_authorizer;
     QHash<QString, QString> m_destinations;
     // 正在等待 polkit 结果的调用方，仅用于阻止同一发送方重复发起授权

@@ -3,9 +3,11 @@
 #include <QApplication>
 #include <QLabel>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QTabWidget>
 #include <QTextEdit>
 #include <QTimer>
 
@@ -59,6 +61,7 @@ private slots:
     void finishedButtonClosesDialog();
     void checkboxMultiSelectAccumulates();
     void startupAuthorizationStatus();
+    void sourceAndAboutPages();
 
 private:
     static QString statusText(MainWindow &window)
@@ -410,6 +413,53 @@ void GuiTest::startupAuthorizationStatus()
     emit manager->authorizationFinished(
                 false, QStringLiteral("未获得授权：用户取消或未通过身份验证"));
     QVERIFY(statusText(window).contains(QStringLiteral("执行特权操作时将再次请求授权")));
+}
+
+void GuiTest::sourceAndAboutPages()
+{
+    MainWindow window;
+    QVERIFY(waitForInitialLoad(window));
+
+    QTabWidget *tabs = window.findChild<QTabWidget *>();
+    QVERIFY(tabs);
+    QCOMPARE(tabs->count(), 4);
+    QCOMPARE(tabs->tabText(2), QStringLiteral("源配置"));
+    QCOMPARE(tabs->tabText(3), QStringLiteral("关于"));
+
+    QTableWidget *sourceTable = window.findChild<QTableWidget *>(QStringLiteral("sourceTable"));
+    QVERIFY(sourceTable);
+    QCOMPARE(sourceTable->columnCount(), 3);
+    QPlainTextEdit *editor = window.findChild<QPlainTextEdit *>(QStringLiteral("sourceEdit"));
+    QVERIFY(editor);
+
+    QPushButton *newButton = window.findChild<QPushButton *>(QStringLiteral("sourceNewButton"));
+    QPushButton *saveButton = window.findChild<QPushButton *>(QStringLiteral("sourceSaveButton"));
+    QPushButton *toggleButton = window.findChild<QPushButton *>(QStringLiteral("sourceToggleButton"));
+    QPushButton *deleteButton = window.findChild<QPushButton *>(QStringLiteral("sourceDeleteButton"));
+    QVERIFY(newButton);
+    QVERIFY(saveButton);
+    QVERIFY(toggleButton);
+    QVERIFY(deleteButton);
+    QVERIFY(!saveButton->isEnabled());
+    QVERIFY(!toggleButton->isEnabled());
+    QVERIFY(!deleteButton->isEnabled());
+
+    tabs->setCurrentIndex(3);
+    QLabel *programVersion = window.findChild<QLabel *>(QStringLiteral("programVersionLabel"));
+    QVERIFY(programVersion);
+    QVERIFY(programVersion->text().contains(QStringLiteral(FDEBM_VERSION)));
+
+    QLabel *aptVersion = window.findChild<QLabel *>(QStringLiteral("aptVersionLabel"));
+    QVERIFY(aptVersion);
+    QVERIFY(!aptVersion->text().contains(QStringLiteral("读取中")));
+
+    QLabel *author = window.findChild<QLabel *>(QStringLiteral("authorLabel"));
+    QVERIFY(author);
+    QVERIFY(author->text().contains(QStringLiteral("惊蛰")));
+
+    QLabel *link = window.findChild<QLabel *>(QStringLiteral("projectLinkLabel"));
+    QVERIFY(link);
+    QVERIFY(link->text().contains(QStringLiteral("github.com/o-i-i-o/fdebm")));
 }
 
 int main(int argc, char *argv[])
