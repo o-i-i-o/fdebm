@@ -1960,8 +1960,10 @@ void MainWindow::onSourcesModernized(const QStringList &newFiles, const QString 
         return;
     }
     if (newFiles.isEmpty()) {
-        showStatusMessage("apt 没有生成新的 .sources 文件");
-        updateSourceButtons();
+        // 纯注释的 .list 会被 apt 移除并仅留下 .bak，不会生成 .sources
+        m_sourceDirty = false;
+        refreshSourceFiles();
+        showStatusMessage("apt 没有生成新的 .sources 文件，原文件已保留为 .bak（如有）");
         return;
     }
 
