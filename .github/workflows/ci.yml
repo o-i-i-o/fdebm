@@ -160,52 +160,31 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  cross-build-arm64:
-    name: Cross build & package (arm64 on amd64)
-    runs-on: ubuntu-24.04
+  build-arm64:
+    name: Build & package (arm64)
+    # 公共仓库可使用 GitHub 托管的 arm64 runner。原生构建避免 amd64/arm64
+    # 归档版本不同步（Multi-Arch: same 包版本不一致）导致的多架构依赖冲突。
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     needs: build-test
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Enable arm64 and install cross toolchain
+      - name: Install build dependencies
         run: |
-          sudo dpkg --add-architecture arm64
-          # 镜像源必须按架构收敛：archive/azure 镜像不提供 arm64，arm64 只从 ports 取
-          shopt -s nullglob
-          for f in /etc/apt/sources.list.d/*.sources; do
-            if ! grep -q '^Architectures:' "$f"; then
-              sudo sed -i -E 's/^Types:[[:space:]]*(.*)$/Types: \1\nArchitectures: amd64/' "$f"
-            fi
-          done
-          if ! grep -rq '^Architectures: amd64' /etc/apt/sources.list.d/ 2>/dev/null; then
-            echo "警告：未能把宿主源限定为 amd64，apt 可能尝试从 archive 镜像拉 arm64" >&2
-          fi
-          sudo tee /etc/apt/sources.list.d/ubuntu-ports.sources >/dev/null <<'EOF'
-          Types: deb
-          URIs: http://ports.ubuntu.com/ubuntu-ports/
-          Suites: noble noble-updates noble-security
-          Components: main universe
-          Architectures: arm64
-          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-          EOF
           sudo apt-get update
-          # 构建工具显式安装，不依赖 runner 镜像预装；
-          # qtbase5-dev-tools 只装宿主版（Multi-Arch: foreign），提供 moc/uic/rcc
           sudo apt-get install -y --no-install-recommends \
-            cmake make dpkg-dev \
-            crossbuild-essential-arm64 qtbase5-dev:arm64 qtbase5-dev-tools
+            cmake g++ make dpkg-dev \
+            qtbase5-dev libqt5dbus5
 
-      - name: Cross build and package
-        env:
-          CMAKE_TOOLCHAIN_FILE: ${{ github.workspace }}/cmake/toolchains/linux-arm64.cmake
-        run: bash packaging/package_deb.sh "$RUNNER_TEMP/cross-arm64"
+      - name: Build and package
+        run: bash packaging/package_deb.sh "$RUNNER_TEMP/arm64"
 
       - name: Verify arm64 package
         run: |
-          deb=$(ls "$RUNNER_TEMP"/cross-arm64/fdebm_*_arm64.deb)
-          expected=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' "$RUNNER_TEMP/cross-arm64/CMakeCache.txt")
+          deb=$(ls "$RUNNER_TEMP"/arm64/fdebm_*_arm64.deb)
+          expected=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' "$RUNNER_TEMP/arm64/CMakeCache.txt")
           actual=$(dpkg-deb -f "$deb" Version)
           if [ -z "$expected" ] || [ "$actual" != "$expected" ]; then
             echo "包版本 $actual 与 CMake 项目版本 $expected 不一致" >&2
@@ -230,7 +209,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: fdebm-deb-arm64
-          path: ${{ runner.temp }}/cross-arm64/fdebm_*_arm64.deb
+          path: ${{ runner.temp }}/arm64/fdebm_*_arm64.deb
           if-no-files-found: error
           retention-days: 14
 
@@ -240,7 +219,7 @@ jobs:
     timeout-minutes: 10
     # 仅 tag 触发发布；PR 或分支推送只跑 CI
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [ package, cross-build-arm64 ]
+    needs: [ package, build-arm64 ]
     permissions:
       contents: write
 

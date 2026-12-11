@@ -152,7 +152,7 @@ BUILD_DIR=$PWD/build bash tests/run_gui_smoke.sh
 - `run_gui_smoke.sh`：在 offscreen 平台以 2 倍缩放启动真实 GUI 与助手，确认高 DPI 路径下进程稳定运行；环境具备 `python3-gi` 时还会用模拟 polkit 验证 GUI 启动后确实发出 `Authorize` 请求。
 - `test_metadata.py`：校验 polkit 策略、系统总线策略、D-Bus 激活/服务文件、systemd 单元、桌面入口与接口 XML 的一致性（含 action 默认值、路径、信号/方法签名），并让 `dbus-daemon` 实际加载总线策略文件。
 
-CI 在 Ubuntu 22.04 / 24.04 上执行原生构建、单元测试、元数据测试与安全回归，并校验版本一致性以及 deb 包内容；另有一个 ASan + UBSan 任务用同样的测试覆盖内存与未定义行为问题；`cross-build-arm64` 任务在 amd64 上交叉编译 arm64 并校验包架构与产物 ELF 架构一致。
+CI 在 Ubuntu 22.04 / 24.04 上执行原生构建、单元测试、元数据测试与安全回归，并校验版本一致性以及 deb 包内容；另有一个 ASan + UBSan 任务用同样的测试覆盖内存与未定义行为问题；`build-arm64` 任务在 GitHub 托管的 arm64 runner 上原生构建并校验包架构与产物 ELF 架构一致。
 
 ## 打包与安装
 
@@ -192,7 +192,7 @@ sudo systemctl restart org.fdebm.Helper.service
 
 ## 平台说明
 
-- 最初面向 UOS arm64 编写。amd64 已完成原生构建、测试与打包验证；arm64 通过 `cmake/toolchains/linux-arm64.cmake` 交叉构建并在 CI 中校验产物架构与包内容，但 arm64 的运行时测试（`ctest`、安全回归、GUI 冒烟）尚未在 CI 中覆盖，需在 arm64 机器或 qemu 下补跑。
+- 最初面向 UOS arm64 编写。amd64 已完成原生构建、测试与打包验证；arm64 在 CI 中使用 GitHub 托管的 arm64 runner 原生构建并校验产物架构与包内容，但 arm64 的运行时测试（`ctest`、安全回归、GUI 冒烟）尚未在 CI 中覆盖，需在 arm64 机器或 qemu 下补跑。
 - 代码与 Qt5 之外无架构相关依赖（不链接 `libapt-pkg`，`apt`/`dpkg` 通过绝对路径调用），两种架构同源。
 - 不再依赖 `pkexec`、开发者模式或 root 启动 GUI；授权统一由 polkit 承担，需要系统启用 polkit 服务。
 - GUI 在 `QApplication` 构造前启用 Qt5 高 DPI 缩放与高 DPI 像素图，并使用分数缩放直通策略，适配 4K、125%、150% 等显示环境。
