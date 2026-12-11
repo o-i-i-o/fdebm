@@ -27,6 +27,15 @@ if [ ! -x "$HELPER" ]; then
     exit 1
 fi
 
+# apt modernize-sources 自 2.9.26 起提供；CI 的 22.04/24.04 仍使用旧版 apt。
+# 旧版上无法验证成功转换，改为验证助手返回错误且不生成文件。
+APT_VERSION=$(apt --version 2>/dev/null | head -n1 | awk '{print $2}')
+APT_SUPPORTS_MODERNIZE=0
+if [ -n "${APT_VERSION:-}" ] \
+        && dpkg --compare-versions "$APT_VERSION" ge 2.9.26 2>/dev/null; then
+    APT_SUPPORTS_MODERNIZE=1
+fi
+
 WORK=$(mktemp -d)
 STAGING=$WORK/staging
 BAD_STAGING=$WORK/bad-staging
@@ -200,10 +209,18 @@ check "删除 sources.list.d 源文件" \
     python3 "$CLIENT" "$ADDR" source-delete sources.list.d/vendor.list
 check "拒绝删除主源文件" \
     python3 "$CLIENT" "$ADDR" source-reject-delete "不能删除" sources.list
-check "转换源格式为 deb822" \
-    python3 "$CLIENT" "$ADDR" source-modernize
-check "转换后生成 .sources 文件" \
-    test -f "$SOURCES/sources.list.d/moved-from-main.sources"
+if [ "$APT_SUPPORTS_MODERNIZE" -eq 1 ]; then
+    check "转换源格式为 deb822" \
+        python3 "$CLIENT" "$ADDR" source-modernize
+    check "转换后生成 .sources 文件" \
+        test -f "$SOURCES/sources.list.d/moved-from-main.sources"
+else
+    echo "SKIP: apt $APT_VERSION 不支持 modernize-sources，改为验证失败路径"
+    check "apt 不支持时转换源格式返回错误" \
+        python3 "$CLIENT" "$ADDR" source-reject-modernize "modernize-sources"
+    check "转换失败后未生成 .sources 文件" \
+        test ! -f "$SOURCES/sources.list.d/moved-from-main.sources"
+fi
 check "拒绝路径穿越的源文件" \
     python3 "$CLIENT" "$ADDR" source-reject-write "源文件" "sources.list.d/../evil.list" "deb http://evil.invalid stable main"
 

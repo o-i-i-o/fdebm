@@ -148,7 +148,7 @@ BUILD_DIR=$PWD/build bash tests/run_gui_smoke.sh
 - `packageargs`（CTest）：包名与本地 deb 路径校验的单元测试，覆盖多架构后缀、非法字符、路径规范化、权限与数量上限。
 - `sourcefiles`（CTest）：源文件路径白名单、读取/写入/备份、启用/禁用、删除限制、符号链接与路径穿越拒绝、内容校验，以及一行式/deb822 格式识别、空/纯注释文件识别、结构校验、apt 版本与新建格式策略、源文档解析/序列化往返的单元测试。
 - `gui_interaction`（CTest，offscreen）：通过真实信号驱动主窗口与进度对话框，覆盖加载操作不创建进度框、按操作类型过滤进度与结束信号、取消确认/失败恢复、运行中关闭需确认、结束后按钮关闭、连续勾选多个复选框时保留已有选择，以及源配置结构化表单/关于页面的控件、格式提示与版本信息。
-- `run_security_tests.sh`：启动私有 `dbus-daemon` 与模拟 polkit 服务，以 `--dry-run` 运行助手，共 61 项检查。除参数与暂存目录校验、授权期间替换/改权限（TOCTOU）、Busy、fail-closed、取消权限外，模拟 polkit 还会按 `/proc/<pid>/stat` 校验 subject 的 pid 与 start-time，断言五类操作 action 均以正确 subject 到达，并验证同一连接可复用启动授权、其他连接不能复用；源配置用例覆盖授权写入、启用/禁用、删除、apt modernize-sources 转换与未授权拒绝、路径穿越与符号链接拒绝。缺少 `python3-gi` 或 `dbus-daemon` 时以 77 退出表示跳过。
+- `run_security_tests.sh`：启动私有 `dbus-daemon` 与模拟 polkit 服务，以 `--dry-run` 运行助手，共 61 项检查。除参数与暂存目录校验、授权期间替换/改权限（TOCTOU）、Busy、fail-closed、取消权限外，模拟 polkit 还会按 `/proc/<pid>/stat` 校验 subject 的 pid 与 start-time，断言五类操作 action 均以正确 subject 到达，并验证同一连接可复用启动授权、其他连接不能复用；源配置用例覆盖授权写入、启用/禁用、删除、apt modernize-sources 转换与未授权拒绝、路径穿越与符号链接拒绝；apt 低于 2.9.26 时改为验证转换返回错误且不生成文件。缺少 `python3-gi` 或 `dbus-daemon` 时以 77 退出表示跳过。
 - `run_gui_smoke.sh`：在 offscreen 平台以 2 倍缩放启动真实 GUI 与助手，确认高 DPI 路径下进程稳定运行；环境具备 `python3-gi` 时还会用模拟 polkit 验证 GUI 启动后确实发出 `Authorize` 请求。
 - `test_metadata.py`：校验 polkit 策略、系统总线策略、D-Bus 激活/服务文件、systemd 单元、桌面入口与接口 XML 的一致性（含 action 默认值、路径、信号/方法签名），并让 `dbus-daemon` 实际加载总线策略文件。
 
