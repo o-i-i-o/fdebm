@@ -41,6 +41,8 @@ public slots:
     bool WriteSourceFile(const QString &file, const QString &content);
     bool DeleteSourceFile(const QString &file);
     QString SetSourceFileEnabled(const QString &file, bool enabled);
+    // 使用 apt modernize-sources 将 .list 源转换为 deb822，返回新生成的相对路径。
+    QStringList ModernizeSources();
 
 signals:
     // 仅用于接口声明；实际发送走 sendSignal() 的单播路径

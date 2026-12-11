@@ -2,13 +2,17 @@
 #include "aptbackend.h"
 #include "localpackages.h"
 #include "packageargs.h"
+#include "programpaths.h"
 #include "sourcefiles.h"
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
 #include <QDebug>
 #include <QFile>
+#include <QFileInfo>
 #include <QFutureWatcher>
+#include <QProcess>
+#include <QProcessEnvironment>
 #include <QtConcurrent>
 #include <memory>
 
@@ -414,6 +418,95 @@ QString HelperService::SetSourceFileEnabled(const QString &file, bool enabled)
         return true;
     });
     return QString();
+}
+
+QStringList HelperService::ModernizeSources()
+{
+    if (!calledFromDBus()) {
+        return QStringList();
+    }
+
+    setDelayedReply(true);
+    const QDBusMessage call = message();
+    const QString sender = call.service();
+
+    handleSourceOperation(call, sender,
+                          [this](QString *operationError, QVariantList *reply) {
+        const QString aptPath = ProgramPaths::findSystemExecutable(QStringLiteral("apt"));
+        if (aptPath.isEmpty()) {
+            *operationError = QStringLiteral("找不到系统命令 apt");
+            return false;
+        }
+
+        QProcess process;
+        QProcessEnvironment environment;
+        environment.insert(QStringLiteral("PATH"),
+                           QStringLiteral("/usr/sbin:/usr/bin:/sbin:/bin"));
+        environment.insert(QStringLiteral("HOME"), QStringLiteral("/root"));
+        environment.insert(QStringLiteral("LANG"), QStringLiteral("C"));
+        environment.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
+        environment.insert(QStringLiteral("TERM"), QStringLiteral("dumb"));
+        environment.insert(QStringLiteral("DEBIAN_FRONTEND"), QStringLiteral("noninteractive"));
+        environment.insert(QStringLiteral("APT_LISTCHANGES_FRONTEND"), QStringLiteral("none"));
+        process.setProcessEnvironment(environment);
+        process.setWorkingDirectory(QStringLiteral("/"));
+        process.setStandardInputFile(QProcess::nullDevice());
+
+        // 与 SourceFiles 使用同一个源目录，测试环境的临时源目录也不会去改动真实 /etc/apt
+        const QStringList arguments{
+            QStringLiteral("-y"),
+            QStringLiteral("-o"),
+            QStringLiteral("Dir::Etc=%1").arg(m_sourcesBaseDir),
+            QStringLiteral("modernize-sources")
+        };
+        process.start(aptPath, arguments);
+        if (!process.waitForStarted(5000)) {
+            *operationError = QStringLiteral("无法启动 apt modernize-sources：%1")
+                    .arg(process.errorString());
+            return false;
+        }
+        if (!process.waitForFinished(120000)) {
+            process.kill();
+            process.waitForFinished(5000);
+            *operationError = QStringLiteral("apt modernize-sources 执行超时");
+            return false;
+        }
+
+        const QString output = QString::fromLocal8Bit(process.readAllStandardOutput())
+                + QString::fromLocal8Bit(process.readAllStandardError());
+        if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+            QString detail = output.trimmed();
+            if (detail.isEmpty()) {
+                detail = QStringLiteral("退出码 %1").arg(process.exitCode());
+            }
+            *operationError = QStringLiteral("apt modernize-sources 失败：%1").arg(detail);
+            return false;
+        }
+
+        // apt 输出 “- Writing <绝对路径>”，转换成相对源目录的路径返回给前端
+        QStringList converted;
+        const QString basePrefix = QFileInfo(m_sourcesBaseDir).absoluteFilePath()
+                + QLatin1Char('/');
+        for (const QString &line : output.split(QLatin1Char('\n'))) {
+            const QString trimmed = line.trimmed();
+            const QString marker = QStringLiteral("- Writing ");
+            if (!trimmed.startsWith(marker)) {
+                continue;
+            }
+            const QString path = trimmed.mid(marker.size()).trimmed();
+            if (path.isEmpty()) {
+                continue;
+            }
+            if (path.startsWith(basePrefix)) {
+                converted.append(path.mid(basePrefix.size()));
+            } else if (!path.startsWith(QLatin1Char('/'))) {
+                converted.append(path);
+            }
+        }
+        *reply = QVariantList{converted};
+        return true;
+    });
+    return QStringList();
 }
 
 bool HelperService::Cancel(const QString &transaction)

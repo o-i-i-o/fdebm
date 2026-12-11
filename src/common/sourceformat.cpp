@@ -1,6 +1,7 @@
 #include "sourceformat.h"
 
 #include <QHash>
+#include <QRegularExpression>
 #include <QStringList>
 #include <QChar>
 
@@ -14,6 +15,48 @@ QString stripDisabledSuffix(QString file)
         file.chop(int(sizeof(kDisabledSuffix) - 1));
     }
     return file;
+}
+
+// 从 “apt 3.3.3ubuntu0.2 (amd64)” 之类的输出中提取数字版本并补足三段。
+// 无法识别时返回空列表，调用方按不支持处理。
+QList<int> parseAptVersion(const QString &aptVersionOutput)
+{
+    static const QRegularExpression expression(
+                QStringLiteral("\\bapt\\s+(\\d+(?:\\.\\d+)*)"),
+                QRegularExpression::CaseInsensitiveOption);
+    const QRegularExpressionMatch match = expression.match(aptVersionOutput);
+    if (!match.hasMatch()) {
+        return QList<int>();
+    }
+
+    QList<int> version;
+    const QStringList parts = match.captured(1).split(QLatin1Char('.'));
+    for (const QString &part : parts) {
+        bool ok = false;
+        const int value = part.toInt(&ok);
+        if (!ok) {
+            return QList<int>();
+        }
+        version.append(value);
+    }
+    while (version.size() < 3) {
+        version.append(0);
+    }
+    return version;
+}
+
+bool versionAtLeast(const QList<int> &version, int major, int minor, int patch)
+{
+    if (version.size() < 3) {
+        return false;
+    }
+    if (version.at(0) != major) {
+        return version.at(0) > major;
+    }
+    if (version.at(1) != minor) {
+        return version.at(1) > minor;
+    }
+    return version.at(2) >= patch;
 }
 
 SourceFormat::Format formatForFile(const QString &file)
@@ -332,6 +375,39 @@ int SourceFormat::entryCount(const QString &file, const QString &content)
     default:
         return 0;
     }
+}
+
+bool SourceFormat::aptSupportsDeb822(const QString &aptVersionOutput)
+{
+    // deb822 自 apt 1.1 起可用
+    return versionAtLeast(parseAptVersion(aptVersionOutput), 1, 1, 0);
+}
+
+bool SourceFormat::aptSupportsModernizeSources(const QString &aptVersionOutput)
+{
+    // apt modernize-sources 自 2.9.26 起提供
+    return versionAtLeast(parseAptVersion(aptVersionOutput), 2, 9, 26);
+}
+
+bool SourceFormat::hasDeb822Source(const QStringList &files)
+{
+    for (const QString &file : files) {
+        if (stripDisabledSuffix(file.trimmed()).endsWith(QLatin1String(".sources"))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+SourceFormat::Format SourceFormat::preferredNewFileFormat(const QString &aptVersionOutput,
+                                                          const QStringList &files)
+{
+    // 只有 apt 确实支持 deb822，且系统已经在使用 .sources 时才跟进；
+    // 避免在仍以一行式为主的系统上生成 apt 无法识别的文件。
+    if (aptSupportsDeb822(aptVersionOutput) && hasDeb822Source(files)) {
+        return Format::Deb822;
+    }
+    return Format::OneLine;
 }
 
 bool SourceFormat::validate(const QString &file, const QString &content, QString *error)

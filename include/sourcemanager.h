@@ -19,6 +19,8 @@ public:
     void writeFile(const QString &file, const QString &content);
     void deleteFile(const QString &file);
     void setFileEnabled(const QString &file, bool enabled);
+    // 调用助手执行 apt modernize-sources，把所有 .list 源转换为 deb822。
+    void modernizeSources();
 
     bool isMutating() const { return m_mutating; }
 
@@ -29,6 +31,7 @@ signals:
     void fileDeleted(const QString &file, bool success, const QString &message);
     void fileEnabledChanged(const QString &file, const QString &newFile,
                             bool success, const QString &message);
+    void sourcesModernized(const QStringList &newFiles, const QString &error);
 
 private:
     bool beginMutation();

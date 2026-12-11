@@ -183,7 +183,7 @@ def test_dbus_interface():
         "InstallLocalPackages", "InstallPackages", "RemovePackages", "UpdateCache",
         "Upgrade", "AutoRemove", "Cancel", "Authorize", "ListSourceFiles",
         "ReadSourceFile", "WriteSourceFile", "DeleteSourceFile",
-        "SetSourceFileEnabled",
+        "SetSourceFileEnabled", "ModernizeSources",
     }
     check(set(methods) == expected_methods, "接口方法集合与实现一致")
     check(methods.get("Cancel") == [("s", "in"), ("b", "out")],
@@ -200,6 +200,8 @@ def test_dbus_interface():
           "DeleteSourceFile 的参数为 (s) -> b")
     check(methods.get("SetSourceFileEnabled") == [("s", "in"), ("b", "in"), ("s", "out")],
           "SetSourceFileEnabled 的参数为 (sb) -> s")
+    check(methods.get("ModernizeSources") == [("as", "out")],
+          "ModernizeSources 的参数为 () -> as")
 
     signals = {}
     for signal in iface.findall("signal"):

@@ -236,6 +236,35 @@ void SourceManager::setFileEnabled(const QString &file, bool enabled)
     });
 }
 
+void SourceManager::modernizeSources()
+{
+    if (!beginMutation()) {
+        emit sourcesModernized(QStringList(),
+                               QStringLiteral("已有源配置操作正在进行"));
+        return;
+    }
+
+    auto *watcher = new QDBusPendingCallWatcher(
+                QDBusConnection::systemBus().asyncCall(
+                    createRequest(QStringLiteral("ModernizeSources"), QVariantList()),
+                    kWriteTimeoutMs),
+                this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this,
+            [this, watcher]() {
+        watcher->deleteLater();
+        endMutation();
+
+        const QDBusMessage reply = watcher->reply();
+        if (reply.type() == QDBusMessage::ErrorMessage) {
+            qWarning() << "转换源格式失败:" << reply.errorName() << reply.errorMessage();
+            emit sourcesModernized(QStringList(),
+                                   friendlyError(reply.errorName(), reply.errorMessage()));
+            return;
+        }
+        emit sourcesModernized(reply.arguments().value(0).toStringList(), QString());
+    });
+}
+
 bool SourceManager::beginMutation()
 {
     if (m_mutating) {

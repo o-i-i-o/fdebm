@@ -32,6 +32,8 @@
   source-toggle <file> <true|false>  启用/禁用源文件，预期成功
   source-delete <file>               删除源文件，预期成功
   source-reject-delete <关键字> <file>  删除源文件，预期被拒绝
+  source-modernize                   转换所有 .list 源，预期成功
+  source-reject-modernize <关键字>   转换源格式，预期被拒绝
 """
 import os
 import sys
@@ -280,6 +282,26 @@ def cmd_source_reject_delete(client, path, substring):
                                GLib.Variant("(s)", (path,)))
     if not error:
         return fail("预期拒绝删除，但调用成功: %r" % (reply,))
+    if substring not in error:
+        return fail("错误信息未包含 %r: %s" % (substring, error))
+    return ok(substring)
+
+
+def cmd_source_modernize(client):
+    reply, error = source_call(client, "ModernizeSources", None)
+    if error:
+        return fail("转换源格式失败: %s" % error)
+    files = reply[0]
+    print("CONVERTED", " ".join(files), flush=True)
+    if not files:
+        return fail("转换源格式未返回新文件")
+    return ok("转换源格式")
+
+
+def cmd_source_reject_modernize(client, substring):
+    reply, error = source_call(client, "ModernizeSources", None)
+    if not error:
+        return fail("预期拒绝转换源格式，但调用成功: %r" % (reply,))
     if substring not in error:
         return fail("错误信息未包含 %r: %s" % (substring, error))
     return ok(substring)
@@ -653,6 +675,10 @@ def main(argv):
         return cmd_source_delete(client, argv[3])
     if command == "source-reject-delete" and len(argv) == 5:
         return cmd_source_reject_delete(client, argv[4], argv[3])
+    if command == "source-modernize" and len(argv) == 3:
+        return cmd_source_modernize(client)
+    if command == "source-reject-modernize" and len(argv) == 4:
+        return cmd_source_reject_modernize(client, argv[3])
     return fail("未知命令: %s" % " ".join(argv[2:]))
 
 

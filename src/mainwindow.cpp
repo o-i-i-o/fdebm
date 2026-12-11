@@ -303,8 +303,15 @@ void MainWindow::setupUI()
 
     sourceNewButton = new QPushButton("新建");
     sourceNewButton->setObjectName("sourceNewButton");
-    sourceNewButton->setToolTip("在 sources.list.d 下新建 .list 或 .sources 文件");
+    sourceNewButton->setToolTip("按 apt 版本与现有源自动选择格式，在 sources.list.d 下新建源文件");
     sourceToolbar->addWidget(sourceNewButton);
+
+    sourceConvertButton = new QPushButton("转为 deb822");
+    sourceConvertButton->setObjectName("sourceConvertButton");
+    sourceConvertButton->setToolTip(
+                "使用 apt modernize-sources 将 sources.list 和 sources.list.d 下的所有 .list "
+                "源转换为 .sources，原文件保留为 .list.bak");
+    sourceToolbar->addWidget(sourceConvertButton);
 
     sourceSaveButton = new QPushButton("保存");
     sourceSaveButton->setObjectName("sourceSaveButton");
@@ -501,6 +508,8 @@ void MainWindow::setupUI()
 
     sourceHintLabel = new QLabel(
                 "提示：源条目使用表单编辑，文件中的注释与未知字段会原样保留；保存前会按格式校验。"
+                "新建格式由 apt 版本与现有 .sources 源自动决定；"
+                "「转为 deb822」调用 apt modernize-sources 转换所有一行式源。"
                 "源文件修改只影响 APT 配置，不会自动更新缓存；"
                 "请到「在线安装」页点击「更新缓存」。所有写入操作均由特权助手完成并需要系统授权。");
     sourceHintLabel->setObjectName("sourceHintLabel");
@@ -616,6 +625,7 @@ void MainWindow::setupConnections()
     // APT 源配置页
     connect(sourceRefreshButton, &QPushButton::clicked, this, &MainWindow::refreshSourceFiles);
     connect(sourceNewButton, &QPushButton::clicked, this, &MainWindow::newSourceFile);
+    connect(sourceConvertButton, &QPushButton::clicked, this, &MainWindow::convertSourceFormats);
     connect(sourceSaveButton, &QPushButton::clicked, this, &MainWindow::saveSourceFile);
     connect(sourceToggleButton, &QPushButton::clicked, this, &MainWindow::toggleSourceFile);
     connect(sourceDeleteButton, &QPushButton::clicked, this, &MainWindow::deleteSourceFile);
@@ -680,6 +690,8 @@ void MainWindow::setupConnections()
             this, &MainWindow::onSourceFileDeleted);
     connect(sourceManager, &SourceManager::fileEnabledChanged,
             this, &MainWindow::onSourceFileEnabledChanged);
+    connect(sourceManager, &SourceManager::sourcesModernized,
+            this, &MainWindow::onSourcesModernized);
 
     connect(packageManager, &PackageManager::operationStarted, this, &MainWindow::onOperationStarted);
     connect(packageManager, &PackageManager::operationProgress, this, &MainWindow::onOperationProgress);
@@ -1418,6 +1430,7 @@ void MainWindow::onSourceFilesListed(const QStringList &files, const QString &er
     }
 
     const QString previous = m_currentSourceFile;
+    m_listedSourceFiles = files;
     if (sourceFileCountLabel) {
         sourceFileCountLabel->setText(QStringLiteral("共 %1 个文件").arg(files.size()));
     }
@@ -1783,6 +1796,11 @@ void MainWindow::newSourceFile()
         return;
     }
 
+    // 格式不再由用户手选：apt 支持 deb822 且系统已有 .sources 源时才新建 deb822
+    const QString aptVersion = aptVersionText();
+    const SourceFormat::Format format =
+            SourceFormat::preferredNewFileFormat(aptVersion, m_listedSourceFiles);
+
     QDialog dialog(this);
     dialog.setWindowTitle("新建源文件");
     QFormLayout *dialogLayout = new QFormLayout(&dialog);
@@ -1793,12 +1811,22 @@ void MainWindow::newSourceFile()
     nameEdit->setPlaceholderText("例如 ubuntu 或 vendor，不含扩展名");
     dialogLayout->addRow("文件名：", nameEdit);
 
-    QComboBox *formatCombo = new QComboBox(&dialog);
-    formatCombo->addItem("一行式（.list）",
-                         static_cast<int>(SourceFormat::Format::OneLine));
-    formatCombo->addItem("deb822（.sources）",
-                         static_cast<int>(SourceFormat::Format::Deb822));
-    dialogLayout->addRow("格式：", formatCombo);
+    QString formatReason;
+    if (format == SourceFormat::Format::Deb822) {
+        formatReason = QStringLiteral(
+                    "apt 支持 deb822，且系统中已有 .sources 源，将使用 deb822（.sources）。");
+    } else if (!SourceFormat::aptSupportsDeb822(aptVersion)) {
+        formatReason = QStringLiteral(
+                    "当前 apt 版本不支持 deb822，将使用一行式（.list）。");
+    } else {
+        formatReason = QStringLiteral(
+                    "系统中尚无 .sources 源，将使用一行式（.list）。");
+    }
+    QLabel *formatLabel = new QLabel(formatReason, &dialog);
+    formatLabel->setObjectName("sourceNewFormatLabel");
+    formatLabel->setWordWrap(true);
+    formatLabel->setStyleSheet("color: #666;");
+    dialogLayout->addRow("格式：", formatLabel);
 
     QDialogButtonBox *buttons = new QDialogButtonBox(
                 QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
@@ -1821,8 +1849,6 @@ void MainWindow::newSourceFile()
         return;
     }
 
-    const SourceFormat::Format format =
-            static_cast<SourceFormat::Format>(formatCombo->currentData().toInt());
     const bool deb822 = format == SourceFormat::Format::Deb822;
     bool disabled = false;
     if (name.endsWith(QLatin1String(".disabled"))) {
@@ -1881,6 +1907,83 @@ void MainWindow::newSourceFile()
     }
     showStatusMessage(QString("新建 %1 源文件 %2，请填写条目字段后点击“保存”")
                       .arg(SourceFormat::displayName(format), file));
+}
+
+void MainWindow::convertSourceFormats()
+{
+    if (!SourceFormat::aptSupportsModernizeSources(aptVersionText())) {
+        QMessageBox::information(
+                    this, "无法转换",
+                    "当前 apt 版本不支持 modernize-sources，"
+                    "请升级 apt（至少 2.9.26）后再使用一键转换。");
+        return;
+    }
+    if (!hasConvertibleSourceFile()) {
+        QMessageBox::information(this, "无需转换",
+                                 "当前没有可转换的一行式（.list）源文件。");
+        return;
+    }
+
+    if (m_sourceDirty) {
+        const int result = QMessageBox::question(
+                    this, "未保存的修改",
+                    "转换会重新读取源文件，当前未保存的修改将丢失，是否继续？",
+                    QMessageBox::Yes | QMessageBox::No);
+        if (result != QMessageBox::Yes) {
+            return;
+        }
+        m_sourceDirty = false;
+    }
+
+    const int result = QMessageBox::question(
+                this, "转换源格式",
+                "将调用 apt modernize-sources，把 sources.list 和 sources.list.d 下的"
+                "所有一行式源转换为 deb822（.sources）。\n\n"
+                "原文件会保存为 .list.bak；除 signed-by/trusted 之外的方括号选项"
+                "可能需要手动迁移。\n\n是否继续？",
+                QMessageBox::Yes | QMessageBox::No);
+    if (result != QMessageBox::Yes) {
+        return;
+    }
+
+    showStatusMessage("正在调用 apt modernize-sources 转换源格式...");
+    updateSourceButtons();
+    sourceManager->modernizeSources();
+}
+
+void MainWindow::onSourcesModernized(const QStringList &newFiles, const QString &error)
+{
+    if (!error.isEmpty()) {
+        showStatusMessage(QString("转换源格式失败: %1").arg(error));
+        QMessageBox::warning(this, "转换失败", error);
+        updateSourceButtons();
+        return;
+    }
+    if (newFiles.isEmpty()) {
+        showStatusMessage("apt 没有生成新的 .sources 文件");
+        updateSourceButtons();
+        return;
+    }
+
+    // 当前文件若被转换，刷新后优先选中对应的新文件；否则保留当前选择
+    QString target;
+    if (m_currentSourceFile == QLatin1String("sources.list")) {
+        target = QStringLiteral("sources.list.d/moved-from-main.sources");
+    } else if (m_currentSourceFile.endsWith(QLatin1String(".list"))) {
+        target = m_currentSourceFile.left(m_currentSourceFile.size()
+                                          - QStringLiteral(".list").size())
+                + QStringLiteral(".sources");
+    }
+    if (!target.isEmpty()) {
+        m_currentSourceFile = newFiles.contains(target) ? target : newFiles.first();
+    }
+
+    m_sourceDirty = false;
+    m_sourceLoaded = false;
+    m_sourceDocument = SourceDocument::Document();
+    m_currentSourceEntry = -1;
+    refreshSourceFiles();
+    showStatusMessage(QString("已转换 %1 个源文件为 deb822").arg(newFiles.size()));
 }
 
 void MainWindow::toggleSourceFile()
@@ -2101,9 +2204,23 @@ void MainWindow::updateSourceButtons()
     const bool structuredFormat = m_sourceDocument.format == SourceFormat::Format::OneLine
             || m_sourceDocument.format == SourceFormat::Format::Deb822;
 
+    const bool canModernize = SourceFormat::aptSupportsModernizeSources(aptVersionText());
+    const bool convertible = hasConvertibleSourceFile();
+
     sourceTable->setEnabled(!mutating);
     sourceRefreshButton->setEnabled(!mutating);
     sourceNewButton->setEnabled(!mutating);
+    sourceConvertButton->setEnabled(!mutating && canModernize && convertible);
+    if (!canModernize) {
+        sourceConvertButton->setToolTip(
+                    "当前 apt 版本不支持 modernize-sources（需要 2.9.26 及以上）");
+    } else if (!convertible) {
+        sourceConvertButton->setToolTip("当前没有可转换的一行式（.list）源文件");
+    } else {
+        sourceConvertButton->setToolTip(
+                    "使用 apt modernize-sources 将所有 .list 源转换为 .sources，"
+                    "原文件保留为 .list.bak");
+    }
     sourceSaveButton->setEnabled(hasFile && m_sourceLoaded && m_sourceDirty && !mutating);
     sourceToggleButton->setEnabled(hasFile && listed && !mutating);
     sourceDeleteButton->setEnabled(hasFile && listed && !mutating
@@ -2121,12 +2238,33 @@ void MainWindow::updateSourceButtons()
                 ? QStringLiteral("启用") : QStringLiteral("禁用"));
 }
 
+QString MainWindow::aptVersionText()
+{
+    if (m_aptVersionText.isEmpty()) {
+        m_aptVersionText = packageManager->aptVersion();
+    }
+    return m_aptVersionText;
+}
+
+bool MainWindow::hasConvertibleSourceFile() const
+{
+    for (const QString &file : m_listedSourceFiles) {
+        if (file.endsWith(QLatin1String(".disabled"))) {
+            continue;
+        }
+        if (SourceFormat::detect(file) == SourceFormat::Format::OneLine) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void MainWindow::updateAboutInfo()
 {
     if (m_aptVersionLoaded || !aptVersionLabel) {
         return;
     }
-    aptVersionLabel->setText(packageManager->aptVersion());
+    aptVersionLabel->setText(aptVersionText());
     m_aptVersionLoaded = true;
 }
 

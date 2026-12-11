@@ -200,6 +200,10 @@ check "删除 sources.list.d 源文件" \
     python3 "$CLIENT" "$ADDR" source-delete sources.list.d/vendor.list
 check "拒绝删除主源文件" \
     python3 "$CLIENT" "$ADDR" source-reject-delete "不能删除" sources.list
+check "转换源格式为 deb822" \
+    python3 "$CLIENT" "$ADDR" source-modernize
+check "转换后生成 .sources 文件" \
+    test -f "$SOURCES/sources.list.d/moved-from-main.sources"
 check "拒绝路径穿越的源文件" \
     python3 "$CLIENT" "$ADDR" source-reject-write "源文件" "sources.list.d/../evil.list" "deb http://evil.invalid stable main"
 
@@ -285,6 +289,8 @@ check "未授权时拒绝读取源文件" \
     python3 "$CLIENT" "$ADDR" source-reject-read "未获得授权" sources.list
 check "未授权时拒绝修改源文件" \
     python3 "$CLIENT" "$ADDR" source-reject-write "未获得授权" sources.list "deb http://evil.invalid stable main"
+check "未授权时拒绝转换源格式" \
+    python3 "$CLIENT" "$ADDR" source-reject-modernize "未获得授权"
 check "未授权时源文件保持不变" \
     bash -c "grep -qF 'before.invalid' '$SOURCES/sources.list' && ! grep -qF 'evil.invalid' '$SOURCES/sources.list'"
 check "未授权时 subject 仍然一致" polkit_subject_ok

@@ -64,8 +64,10 @@ private slots:
     void onSourceSelectionChanged();
     void saveSourceFile();
     void newSourceFile();
+    void convertSourceFormats();
     void toggleSourceFile();
     void deleteSourceFile();
+    void onSourcesModernized(const QStringList &newFiles, const QString &error);
     void onSourceFilesListed(const QStringList &files, const QString &error);
     void onSourceFileRead(const QString &file, const QString &content, const QString &error);
     void onSourceFileWritten(const QString &file, bool success, const QString &message);
@@ -91,6 +93,8 @@ private:
     void syncSourceEntryFromWidgets();
     void setSourceFormEnabled(bool enabled);
     QString serializedSourceContent();
+    QString aptVersionText();
+    bool hasConvertibleSourceFile() const;
     void selectSourceFile(const QString &file);
     void loadSourceFile(const QString &file);
     void updateAboutInfo();
@@ -142,6 +146,7 @@ private:
     QPushButton *sourceRemoveFieldButton;
     QPushButton *sourceRefreshButton;
     QPushButton *sourceNewButton;
+    QPushButton *sourceConvertButton;
     QPushButton *sourceSaveButton;
     QPushButton *sourceToggleButton;
     QPushButton *sourceDeleteButton;
@@ -149,6 +154,7 @@ private:
     QLabel *sourceFormatLabel;
     QLabel *sourceFileCountLabel;
     SourceDocument::Document m_sourceDocument;
+    QStringList m_listedSourceFiles;
     int m_currentSourceEntry = -1;
     QString m_currentSourceFile;
     bool m_sourceDirty = false;
@@ -156,8 +162,9 @@ private:
     // 读取成功前禁止编辑/保存，避免把空编辑器内容覆盖到读取失败的源文件
     bool m_sourceLoaded = false;
 
-    // 关于页
+    // 关于页与源格式策略共用的 apt 版本缓存
     QLabel *aptVersionLabel;
+    QString m_aptVersionText;
     bool m_aptVersionLoaded = false;
 
     // 操作进度对话框

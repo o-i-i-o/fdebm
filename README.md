@@ -19,8 +19,8 @@ apt install / remove / purge / update / upgrade / autoremove
 | 主窗口 | `src/mainwindow.*` | 包列表、搜索、源配置与关于页、操作入口、进度与取消交互 |
 | 包管理 | `src/packagemanager.*` | 只读查询（`dpkg -l`、`apt search`）与助手操作的类型化封装 |
 | D-Bus 客户端 | `src/helperclient.*` | 异步调用、事务状态机、信号过滤、超时提示 |
-| 源配置客户端 | `src/sourcemanager.*` | 源文件列表/读取/写入/启禁用/删除的异步 D-Bus 封装 |
-| 源格式兼容 | `src/common/sourceformat.*` | 识别一行式与 deb822 格式，提供结构校验与条目统计 |
+| 源配置客户端 | `src/sourcemanager.*` | 源文件列表/读取/写入/启禁用/删除/格式转换的异步 D-Bus 封装 |
+| 源格式兼容 | `src/common/sourceformat.*` | 识别一行式与 deb822 格式，提供结构校验、条目统计与新建格式策略 |
 | 源文档模型 | `src/common/sourcedocument.*` | 在源文件文本与结构化条目之间互转，保留注释与未知字段 |
 | 进度对话框 | `src/operationprogressdialog.*` | 输出展示、取消确认 |
 | 特权助手 | `src/helper/*` | 参数校验、polkit 授权、本地 deb 暂存、源文件安全读写、执行 apt、广播事务信号 |
@@ -31,7 +31,9 @@ apt install / remove / purge / update / upgrade / autoremove
 
 - **本地包管理**：搜索、勾选、卸载已安装包，支持批量操作与自动清理。
 - **在线安装**：搜索软件源、安装包、更新缓存与系统升级。
-- **源配置**：查看和编辑 `/etc/apt/sources.list` 与 `sources.list.d/*.list|*.sources`，支持新建、保存、启用/禁用（重命名为 `*.disabled`）和删除（仅 `sources.list.d`，删除前保留备份）。界面按扩展名识别传统一行式（`deb`/`deb-src`）与 deb822（`Types`/`URIs`/`Suites`）格式，使用下拉框和输入框编辑每个条目的类型、URI、发行版、组件、签名密钥等字段，保存时再序列化并按对应语法校验；新建文件时通过下拉框选择格式，扩展名自动匹配 `.list` 或 `.sources`。
+- **源配置**：查看和编辑 `/etc/apt/sources.list` 与 `sources.list.d/*.list|*.sources`，支持新建、保存、启用/禁用（重命名为 `*.disabled`）和删除（仅 `sources.list.d`，删除前保留备份）。界面按扩展名识别传统一行式（`deb`/`deb-src`）与 deb822（`Types`/`URIs`/`Suites`）格式，使用下拉框和输入框编辑每个条目的类型、URI、发行版、组件、签名密钥等字段，保存时再序列化并按对应语法校验。
+- **新建格式自动选择**：不再手动选择源格式。只有 apt 支持 deb822（1.1 及以上）且系统中已存在 `.sources` 源时，新建文件才使用 deb822；否则沿用一行式。新建对话框会说明当前选择的原因，扩展名自动匹配 `.list` 或 `.sources`。
+- **一键转换**：工具栏的「转为 deb822」调用 apt 原生命令 `apt modernize-sources`，把 `sources.list` 与 `sources.list.d` 下所有一行式源转换为 `.sources`，原文件保留为 `.list.bak`。该按钮仅在 apt 2.9.26 及以上且存在可转换的一行式源时可用。
 - **关于**：展示程序版本、apt 版本、Qt 版本、作者、项目链接与许可信息。
 
 ## D-Bus 接口
@@ -53,6 +55,7 @@ apt install / remove / purge / update / upgrade / autoremove
 | `WriteSourceFile` | `s 相对路径, s 内容` | `b` | 原子写入源文件并保留备份 |
 | `DeleteSourceFile` | `s 相对路径` | `b` | 删除 `sources.list.d` 下的源文件并保留备份 |
 | `SetSourceFileEnabled` | `s 相对路径, b 启用` | `s` | 通过 `*.disabled` 后缀启用/禁用，返回新路径 |
+| `ModernizeSources` | 无 | `as` | 调用 `apt modernize-sources` 转换所有 `.list` 源，返回新生成文件的相对路径 |
 
 | 信号 | 参数 | 说明 |
 | --- | --- | --- |
@@ -143,9 +146,9 @@ BUILD_DIR=$PWD/build bash tests/run_gui_smoke.sh
 `BUILD_DIR` 必须显式指定，脚本不再默认使用仓库内 `build/`。所有测试脚本都直接执行构建产物，因此交叉编译产物需要先安装 `qemu-user-static` 并配置 binfmt，或在目标架构机器上运行。
 
 - `packageargs`（CTest）：包名与本地 deb 路径校验的单元测试，覆盖多架构后缀、非法字符、路径规范化、权限与数量上限。
-- `sourcefiles`（CTest）：源文件路径白名单、读取/写入/备份、启用/禁用、删除限制、符号链接与路径穿越拒绝、内容校验，以及一行式/deb822 格式识别、结构校验和源文档解析/序列化往返的单元测试。
+- `sourcefiles`（CTest）：源文件路径白名单、读取/写入/备份、启用/禁用、删除限制、符号链接与路径穿越拒绝、内容校验，以及一行式/deb822 格式识别、结构校验、apt 版本与新建格式策略、源文档解析/序列化往返的单元测试。
 - `gui_interaction`（CTest，offscreen）：通过真实信号驱动主窗口与进度对话框，覆盖加载操作不创建进度框、按操作类型过滤进度与结束信号、取消确认/失败恢复、运行中关闭需确认、结束后按钮关闭、连续勾选多个复选框时保留已有选择，以及源配置结构化表单/关于页面的控件、格式提示与版本信息。
-- `run_security_tests.sh`：启动私有 `dbus-daemon` 与模拟 polkit 服务，以 `--dry-run` 运行助手，共 58 项检查。除参数与暂存目录校验、授权期间替换/改权限（TOCTOU）、Busy、fail-closed、取消权限外，模拟 polkit 还会按 `/proc/<pid>/stat` 校验 subject 的 pid 与 start-time，断言五类操作 action 均以正确 subject 到达，并验证同一连接可复用启动授权、其他连接不能复用；源配置用例覆盖授权写入、启用/禁用、删除、路径穿越与符号链接拒绝。缺少 `python3-gi` 或 `dbus-daemon` 时以 77 退出表示跳过。
+- `run_security_tests.sh`：启动私有 `dbus-daemon` 与模拟 polkit 服务，以 `--dry-run` 运行助手，共 61 项检查。除参数与暂存目录校验、授权期间替换/改权限（TOCTOU）、Busy、fail-closed、取消权限外，模拟 polkit 还会按 `/proc/<pid>/stat` 校验 subject 的 pid 与 start-time，断言五类操作 action 均以正确 subject 到达，并验证同一连接可复用启动授权、其他连接不能复用；源配置用例覆盖授权写入、启用/禁用、删除、apt modernize-sources 转换与未授权拒绝、路径穿越与符号链接拒绝。缺少 `python3-gi` 或 `dbus-daemon` 时以 77 退出表示跳过。
 - `run_gui_smoke.sh`：在 offscreen 平台以 2 倍缩放启动真实 GUI 与助手，确认高 DPI 路径下进程稳定运行；环境具备 `python3-gi` 时还会用模拟 polkit 验证 GUI 启动后确实发出 `Authorize` 请求。
 - `test_metadata.py`：校验 polkit 策略、系统总线策略、D-Bus 激活/服务文件、systemd 单元、桌面入口与接口 XML 的一致性（含 action 默认值、路径、信号/方法签名），并让 `dbus-daemon` 实际加载总线策略文件。
 

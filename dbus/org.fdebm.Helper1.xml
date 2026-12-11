@@ -57,6 +57,10 @@
       <arg name="enabled" type="b" direction="in"/>
       <arg name="newFile" type="s" direction="out"/>
     </method>
+    <!-- 调用 apt modernize-sources 转换所有 .list 源，返回新生成的相对路径 -->
+    <method name="ModernizeSources">
+      <arg name="newFiles" type="as" direction="out"/>
+    </method>
 
     <signal name="Output">
       <arg name="transaction" type="s"/>

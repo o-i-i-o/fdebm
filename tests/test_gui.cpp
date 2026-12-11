@@ -448,6 +448,10 @@ void GuiTest::sourceAndAboutPages()
     QVERIFY(extraFields);
     QVERIFY(window.findChild<QPushButton *>(QStringLiteral("sourceAddEntryButton")));
     QVERIFY(window.findChild<QPushButton *>(QStringLiteral("sourceRemoveEntryButton")));
+    QPushButton *convertButton =
+            window.findChild<QPushButton *>(QStringLiteral("sourceConvertButton"));
+    QVERIFY(convertButton);
+    QCOMPARE(convertButton->text(), QStringLiteral("转为 deb822"));
 
     QLabel *formatLabel = window.findChild<QLabel *>(QStringLiteral("sourceFormatLabel"));
     QVERIFY(formatLabel);

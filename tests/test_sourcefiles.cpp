@@ -32,6 +32,7 @@ private slots:
     void rejectsSymlinkAndTraversal();
     void validateContent();
     void sourceFormats();
+    void sourceFormatPolicy();
     void sourceDocumentRoundTrip();
 };
 
@@ -294,6 +295,49 @@ void SourceFilesTest::sourceFormats()
     QVERIFY2(SourceFiles::read(dir.path(), QStringLiteral("sources.list.d/demo.sources"),
                                &saved, &error), qPrintable(error));
     QCOMPARE(saved, deb822);
+}
+
+void SourceFilesTest::sourceFormatPolicy()
+{
+    const QString modern = QStringLiteral("apt 3.3.3ubuntu0.2 (amd64)");
+    const QString old = QStringLiteral("apt 1.0.9 (amd64)");
+    const QString modernizeCutoff = QStringLiteral("apt 2.9.26");
+
+    QVERIFY(SourceFormat::aptSupportsDeb822(modern));
+    QVERIFY(SourceFormat::aptSupportsDeb822(QStringLiteral("apt 1.1 (amd64)")));
+    QVERIFY(!SourceFormat::aptSupportsDeb822(old));
+    QVERIFY(!SourceFormat::aptSupportsDeb822(QStringLiteral("apt 0.9.14.3~exp1")));
+    QVERIFY(!SourceFormat::aptSupportsDeb822(QString()));
+    QVERIFY(!SourceFormat::aptSupportsDeb822(QStringLiteral("无法读取 apt 版本")));
+
+    QVERIFY(SourceFormat::aptSupportsModernizeSources(modern));
+    QVERIFY(SourceFormat::aptSupportsModernizeSources(modernizeCutoff));
+    QVERIFY(!SourceFormat::aptSupportsModernizeSources(QStringLiteral("apt 2.9.25")));
+    QVERIFY(!SourceFormat::aptSupportsModernizeSources(old));
+
+    const QStringList mixedFiles{
+        QStringLiteral("sources.list"),
+        QStringLiteral("sources.list.d/ubuntu.sources")
+    };
+    const QStringList oneLineFiles{
+        QStringLiteral("sources.list"),
+        QStringLiteral("sources.list.d/vendor.list")
+    };
+
+    QVERIFY(SourceFormat::hasDeb822Source(mixedFiles));
+    QVERIFY(SourceFormat::hasDeb822Source(
+                QStringList{QStringLiteral("sources.list.d/demo.sources.disabled")}));
+    QVERIFY(!SourceFormat::hasDeb822Source(oneLineFiles));
+
+    // 只有 apt 支持 deb822 且已有 .sources 时才默认使用 deb822
+    QVERIFY(SourceFormat::preferredNewFileFormat(modern, mixedFiles)
+            == SourceFormat::Format::Deb822);
+    QVERIFY(SourceFormat::preferredNewFileFormat(modern, oneLineFiles)
+            == SourceFormat::Format::OneLine);
+    QVERIFY(SourceFormat::preferredNewFileFormat(old, mixedFiles)
+            == SourceFormat::Format::OneLine);
+    QVERIFY(SourceFormat::preferredNewFileFormat(QString(), mixedFiles)
+            == SourceFormat::Format::OneLine);
 }
 
 void SourceFilesTest::sourceDocumentRoundTrip()
