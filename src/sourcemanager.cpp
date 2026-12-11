@@ -40,6 +40,12 @@ QString friendlyError(const QString &name, const QString &message)
         || name == QLatin1String("org.freedesktop.DBus.Error.NameHasNoOwner")) {
         return QStringLiteral("包管理助手服务未运行，请检查 fdebm-helperd 是否已启动");
     }
+    if (name == QLatin1String("org.freedesktop.DBus.Error.UnknownMethod")
+        || name == QLatin1String("org.freedesktop.DBus.Error.UnknownInterface")
+        || name == QLatin1String("org.freedesktop.DBus.Error.UnknownObject")) {
+        return QStringLiteral("包管理助手版本过旧或未重新加载，请执行 "
+                              "`sudo systemctl restart org.fdebm.Helper.service` 后重试");
+    }
     if (name == QLatin1String("org.freedesktop.DBus.Error.NoReply")) {
         return QStringLiteral("等待助手响应超时：%1").arg(detail);
     }

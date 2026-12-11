@@ -142,6 +142,9 @@ set -e
 
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload >/dev/null 2>&1 || true
+    # 升级时旧助手进程仍可能占用 D-Bus 名称并提供旧接口，重启以加载新二进制。
+    # try-restart 仅在服务已激活时执行；未激活时下次 D-Bus 调用会直接启动新版本。
+    systemctl try-restart org.fdebm.Helper.service >/dev/null 2>&1 || true
 fi
 
 if command -v update-desktop-database >/dev/null 2>&1; then

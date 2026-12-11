@@ -180,6 +180,12 @@ CMAKE_TOOLCHAIN_FILE=cmake/toolchains/linux-arm64.cmake \
 
 卸载用 `sudo apt remove fdebm`。开发时也可直接运行 `build/fdebm`，但特权操作需要系统总线上已安装并激活的助手，因此推荐用 deb 包部署。
 
+升级安装时 `postinst` 会尝试重启 `org.fdebm.Helper.service`，让新的助手二进制替换仍在运行的旧进程。如果手工替换了助手文件而没有重启服务，源配置页可能提示“助手版本过旧”，执行以下命令即可恢复：
+
+```bash
+sudo systemctl restart org.fdebm.Helper.service
+```
+
 ## 平台说明
 
 - 最初面向 UOS arm64 编写。amd64 已完成原生构建、测试与打包验证；arm64 通过 `cmake/toolchains/linux-arm64.cmake` 交叉构建并在 CI 中校验产物架构与包内容，但 arm64 的运行时测试（`ctest`、安全回归、GUI 冒烟）尚未在 CI 中覆盖，需在 arm64 机器或 qemu 下补跑。
