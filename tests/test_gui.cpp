@@ -1,6 +1,7 @@
 #include <QtTest>
 #include <QAbstractButton>
 #include <QApplication>
+#include <QGroupBox>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPlainTextEdit>
@@ -348,13 +349,7 @@ void GuiTest::checkboxMultiSelectAccumulates()
     window.show();
     QVERIFY(waitForInitialLoad(window));
 
-    QTableWidget *localTable = nullptr;
-    for (QTableWidget *table : window.findChildren<QTableWidget *>()) {
-        if (table->columnCount() == 4) {
-            localTable = table;
-            break;
-        }
-    }
+    QTableWidget *localTable = window.findChild<QTableWidget *>(QStringLiteral("packageTable"));
     QVERIFY(localTable);
 
     // 不依赖机器上实际安装的包数量，构造两行固定数据验证多选行为
@@ -428,9 +423,16 @@ void GuiTest::sourceAndAboutPages()
 
     QTableWidget *sourceTable = window.findChild<QTableWidget *>(QStringLiteral("sourceTable"));
     QVERIFY(sourceTable);
-    QCOMPARE(sourceTable->columnCount(), 3);
+    QCOMPARE(sourceTable->columnCount(), 4);
+    QCOMPARE(sourceTable->horizontalHeaderItem(1)->text(), QStringLiteral("格式"));
     QPlainTextEdit *editor = window.findChild<QPlainTextEdit *>(QStringLiteral("sourceEdit"));
     QVERIFY(editor);
+    QLabel *formatLabel = window.findChild<QLabel *>(QStringLiteral("sourceFormatLabel"));
+    QVERIFY(formatLabel);
+    QLabel *fileCountLabel = window.findChild<QLabel *>(QStringLiteral("sourceFileCountLabel"));
+    QVERIFY(fileCountLabel);
+    QGroupBox *versionGroup = window.findChild<QGroupBox *>(QStringLiteral("aboutVersionGroup"));
+    QVERIFY(versionGroup);
 
     QPushButton *newButton = window.findChild<QPushButton *>(QStringLiteral("sourceNewButton"));
     QPushButton *saveButton = window.findChild<QPushButton *>(QStringLiteral("sourceSaveButton"));

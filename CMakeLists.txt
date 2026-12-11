@@ -29,6 +29,7 @@ set(SOURCES
     src/mainwindow.cpp
     src/operationprogressdialog.cpp
     src/common/programpaths.cpp
+    src/common/sourceformat.cpp
 )
 
 set(HEADERS
@@ -39,6 +40,7 @@ set(HEADERS
     include/mainwindow.h
     include/operationprogressdialog.h
     src/common/programpaths.h
+    src/common/sourceformat.h
 )
 
 add_executable(fdebm ${SOURCES} ${HEADERS})
@@ -59,6 +61,7 @@ set(HELPER_SOURCES
     src/common/packageargs.cpp
     src/common/programpaths.cpp
     src/common/proxyconfig.cpp
+    src/common/sourceformat.cpp
 )
 
 set(HELPER_HEADERS
@@ -71,6 +74,7 @@ set(HELPER_HEADERS
     src/common/packageargs.h
     src/common/programpaths.h
     src/common/proxyconfig.h
+    src/common/sourceformat.h
 )
 
 add_executable(fdebm-helperd ${HELPER_SOURCES} ${HELPER_HEADERS})
@@ -117,6 +121,7 @@ if(BUILD_TESTING)
         src/sourcemanager.cpp
         src/operationprogressdialog.cpp
         src/common/programpaths.cpp
+        src/common/sourceformat.cpp
         include/mainwindow.h
         include/packagemanager.h
         include/helperclient.h
@@ -132,8 +137,10 @@ if(BUILD_TESTING)
         tests/test_sourcefiles.cpp
         src/helper/sourcefiles.cpp
         src/helper/sourcefiles.h
+        src/common/sourceformat.cpp
+        src/common/sourceformat.h
     )
-    target_include_directories(sourcefiles_tests PRIVATE src/helper)
+    target_include_directories(sourcefiles_tests PRIVATE src/helper src/common)
     target_link_libraries(sourcefiles_tests Qt5::Core Qt5::Test)
     add_test(NAME sourcefiles COMMAND sourcefiles_tests)
 

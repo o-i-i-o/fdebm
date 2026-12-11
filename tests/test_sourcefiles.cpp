@@ -5,6 +5,7 @@
 #include <QTemporaryDir>
 
 #include "sourcefiles.h"
+#include "sourceformat.h"
 
 namespace
 {
@@ -29,6 +30,7 @@ private slots:
     void toggleAndDelete();
     void rejectsSymlinkAndTraversal();
     void validateContent();
+    void sourceFormats();
 };
 
 void SourceFilesTest::pathValidation()
@@ -195,6 +197,100 @@ void SourceFilesTest::validateContent()
     QVERIFY(!SourceFiles::validateContent(tooLarge, &error));
 
     QVERIFY(!SourceFiles::validateContent(QStringLiteral("bad\x01" "control"), &error));
+}
+
+void SourceFilesTest::sourceFormats()
+{
+    using SourceFormat::Format;
+
+    // 扩展名优先：主 sources.list 固定一行式，.sources 为 deb822
+    QVERIFY(SourceFormat::detect(QStringLiteral("sources.list")) == Format::OneLine);
+    QVERIFY(SourceFormat::detect(QStringLiteral("sources.list.disabled")) == Format::OneLine);
+    QVERIFY(SourceFormat::detect(QStringLiteral("sources.list.d/vendor.list"))
+            == Format::OneLine);
+    QVERIFY(SourceFormat::detect(QStringLiteral("sources.list.d/vendor.sources.disabled"))
+            == Format::Deb822);
+
+    // 扩展名未知时按内容判断
+    QVERIFY(SourceFormat::detect(QStringLiteral("unknown"),
+                                 QStringLiteral("Types: deb\nURIs: http://example.invalid\n"))
+            == Format::Deb822);
+    QVERIFY(SourceFormat::detect(QStringLiteral("unknown"),
+                                 QStringLiteral("deb http://example.invalid stable main\n"))
+            == Format::OneLine);
+
+    QString error;
+    const QString oneLine =
+            QStringLiteral("# 注释\n"
+                           "deb [arch=amd64 signed-by=/usr/share/keyrings/demo.gpg] "
+                           "https://example.invalid/ubuntu stable main contrib\n"
+                           "deb-src https://example.invalid/ubuntu stable main\n");
+    QVERIFY2(SourceFormat::validate(QStringLiteral("sources.list.d/demo.list"),
+                                    oneLine, &error), qPrintable(error));
+    QVERIFY2(SourceFiles::validateContent(QStringLiteral("sources.list.d/demo.list"),
+                                          oneLine, &error), qPrintable(error));
+
+    QVERIFY(!SourceFormat::validate(QStringLiteral("sources.list.d/demo.list"),
+                                    QStringLiteral("deb http://example.invalid\n"), &error));
+    QVERIFY(!error.isEmpty());
+    QVERIFY(!SourceFormat::validate(QStringLiteral("sources.list.d/demo.list"),
+                                    QStringLiteral("rpm http://example.invalid stable main\n"),
+                                    &error));
+    QVERIFY(!SourceFormat::validate(QStringLiteral("sources.list.d/demo.list"),
+                                    QStringLiteral("deb [arch=amd64 http://example.invalid "
+                                                   "stable main\n"), &error));
+
+    const QString deb822 =
+            QStringLiteral("# 示例源\n"
+                           "Types: deb\n"
+                           "URIs: https://example.invalid/ubuntu\n"
+                           "Suites: stable\n"
+                           "Components: main contrib\n"
+                           "Signed-By:\n"
+                           " /usr/share/keyrings/demo.gpg\n"
+                           "\n"
+                           "Types: deb-src\n"
+                           "URIs: https://example.invalid/ubuntu\n"
+                           "Suites: stable\n");
+    QVERIFY2(SourceFormat::validate(QStringLiteral("sources.list.d/demo.sources"),
+                                    deb822, &error), qPrintable(error));
+    QVERIFY2(SourceFiles::validateContent(QStringLiteral("sources.list.d/demo.sources"),
+                                          deb822, &error), qPrintable(error));
+    QCOMPARE(SourceFormat::entryCount(QStringLiteral("sources.list.d/demo.sources"), deb822), 2);
+
+    QVERIFY(!SourceFormat::validate(QStringLiteral("sources.list.d/demo.sources"),
+                                    QStringLiteral("Types: deb\nURIs: https://example.invalid\n"),
+                                    &error));
+    QVERIFY(!error.isEmpty());
+    QVERIFY(!SourceFormat::validate(QStringLiteral("sources.list.d/demo.sources"),
+                                    QStringLiteral("Types deb\n"), &error));
+    QVERIFY(!SourceFormat::validate(QStringLiteral("sources.list.d/demo.sources"),
+                                    QStringLiteral("  continuation\n"), &error));
+
+    // 空内容与纯注释内容允许作为新建文件模板
+    QVERIFY(SourceFormat::validate(QStringLiteral("sources.list.d/demo.list"),
+                                   QString(), &error));
+    QVERIFY(SourceFormat::validate(QStringLiteral("sources.list.d/demo.sources"),
+                                   QStringLiteral("# 待填写\n"), &error));
+
+    QVERIFY(!SourceFormat::newFileTemplate(Format::OneLine).isEmpty());
+    QVERIFY(!SourceFormat::newFileTemplate(Format::Deb822).isEmpty());
+    QVERIFY(SourceFormat::editHint(Format::OneLine).contains(QStringLiteral("deb")));
+    QVERIFY(SourceFormat::editHint(Format::Deb822).contains(QStringLiteral("deb822")));
+
+    // 助手写入路径同样执行格式校验，非法内容不会落盘
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    makeSourceDirectory(dir.path() + QStringLiteral("/sources.list.d"));
+    QVERIFY(!SourceFiles::write(dir.path(), QStringLiteral("sources.list.d/bad.list"),
+                                QStringLiteral("not a source line\n"), false, &error));
+    QVERIFY(!QFile::exists(dir.path() + QStringLiteral("/sources.list.d/bad.list")));
+    QVERIFY2(SourceFiles::write(dir.path(), QStringLiteral("sources.list.d/demo.sources"),
+                                deb822, false, &error), qPrintable(error));
+    QString saved;
+    QVERIFY2(SourceFiles::read(dir.path(), QStringLiteral("sources.list.d/demo.sources"),
+                               &saved, &error), qPrintable(error));
+    QCOMPARE(saved, deb822);
 }
 
 QTEST_GUILESS_MAIN(SourceFilesTest)

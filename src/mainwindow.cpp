@@ -1,11 +1,15 @@
 #include "mainwindow.h"
 #include "sourcemanager.h"
+#include "sourceformat.h"
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QTimer>
 #include <QApplication>
 #include <QFont>
+#include <QFontDatabase>
+#include <QFormLayout>
+#include <QGroupBox>
 #include <QInputDialog>
 #include <QMouseEvent>
 #include <QPainter>
@@ -196,6 +200,7 @@ void MainWindow::setupUI()
     
     // 包列表表格
     packageTable = new QTableWidget();
+    packageTable->setObjectName("packageTable");
     packageTable->setColumnCount(4);
     packageTable->setHorizontalHeaderLabels(QStringList() << "选择" << "包名" << "版本" << "描述");
     packageTable->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -255,6 +260,7 @@ void MainWindow::setupUI()
     
     // 包列表表格
     onlinePackageTable = new QTableWidget();
+    onlinePackageTable->setObjectName("onlinePackageTable");
     onlinePackageTable->setColumnCount(5);
     onlinePackageTable->setHorizontalHeaderLabels(QStringList()
                                                   << "选择" << "包名" << "在线版本"
@@ -284,64 +290,103 @@ void MainWindow::setupUI()
     // 第三页：APT 源配置
     QWidget *sourcesPage = new QWidget();
     QVBoxLayout *sourcesLayout = new QVBoxLayout(sourcesPage);
+    sourcesLayout->setSpacing(8);
 
     QHBoxLayout *sourceToolbar = new QHBoxLayout();
-    QLabel *sourceTitle = new QLabel("APT 源配置:");
+    sourceToolbar->setSpacing(6);
+    QLabel *sourceTitle = new QLabel("APT 源配置");
     sourceTitle->setStyleSheet("font-weight: bold;");
     sourceToolbar->addWidget(sourceTitle);
 
     sourceRefreshButton = new QPushButton("刷新");
     sourceRefreshButton->setObjectName("sourceRefreshButton");
+    sourceRefreshButton->setToolTip("重新读取 /etc/apt 下的源文件列表");
     sourceToolbar->addWidget(sourceRefreshButton);
 
     sourceNewButton = new QPushButton("新建");
     sourceNewButton->setObjectName("sourceNewButton");
+    sourceNewButton->setToolTip("在 sources.list.d 下新建 .list 或 .sources 文件");
     sourceToolbar->addWidget(sourceNewButton);
 
     sourceSaveButton = new QPushButton("保存");
     sourceSaveButton->setObjectName("sourceSaveButton");
+    sourceSaveButton->setToolTip("按源文件格式校验后保存，并保留备份");
     sourceToolbar->addWidget(sourceSaveButton);
 
     sourceToggleButton = new QPushButton("禁用");
     sourceToggleButton->setObjectName("sourceToggleButton");
+    sourceToggleButton->setToolTip("通过重命名为 *.disabled 启用或禁用整个文件");
     sourceToolbar->addWidget(sourceToggleButton);
 
     sourceDeleteButton = new QPushButton("删除");
     sourceDeleteButton->setObjectName("sourceDeleteButton");
+    sourceDeleteButton->setToolTip("删除 sources.list.d 下的源文件并保留备份");
     sourceToolbar->addWidget(sourceDeleteButton);
     sourceToolbar->addStretch();
+
+    sourceFileCountLabel = new QLabel("共 0 个文件");
+    sourceFileCountLabel->setObjectName("sourceFileCountLabel");
+    sourceFileCountLabel->setStyleSheet("color: #666;");
+    sourceToolbar->addWidget(sourceFileCountLabel);
     sourcesLayout->addLayout(sourceToolbar);
 
     QSplitter *sourceSplitter = new QSplitter(Qt::Horizontal);
+    sourceSplitter->setObjectName("sourceSplitter");
+    sourceSplitter->setChildrenCollapsible(false);
+
     sourceTable = new QTableWidget();
     sourceTable->setObjectName("sourceTable");
-    sourceTable->setColumnCount(3);
-    sourceTable->setHorizontalHeaderLabels(QStringList() << "文件" << "状态" << "位置");
+    sourceTable->setColumnCount(4);
+    sourceTable->setHorizontalHeaderLabels(QStringList()
+                                           << "文件" << "格式" << "状态" << "位置");
     sourceTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     sourceTable->setSelectionMode(QAbstractItemView::SingleSelection);
     sourceTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     sourceTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     sourceTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     sourceTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    sourceTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
     sourceTable->verticalHeader()->setVisible(false);
     sourceTable->setAlternatingRowColors(true);
+    sourceTable->setShowGrid(false);
+    sourceTable->setMinimumWidth(300);
     sourceSplitter->addWidget(sourceTable);
+
+    QWidget *sourceEditorPanel = new QWidget();
+    QVBoxLayout *sourceEditorLayout = new QVBoxLayout(sourceEditorPanel);
+    sourceEditorLayout->setContentsMargins(0, 0, 0, 0);
+    sourceEditorLayout->setSpacing(6);
+
+    sourceFormatLabel = new QLabel("未选择源文件");
+    sourceFormatLabel->setObjectName("sourceFormatLabel");
+    sourceFormatLabel->setWordWrap(true);
+    sourceFormatLabel->setStyleSheet("color: #555;");
+    sourceFormatLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    sourceEditorLayout->addWidget(sourceFormatLabel);
 
     sourceEdit = new QPlainTextEdit();
     sourceEdit->setObjectName("sourceEdit");
+    // 源配置按行书写，关闭自动换行，避免长 URI 折行后误读空格
+    sourceEdit->setLineWrapMode(QPlainTextEdit::NoWrap);
+    sourceEdit->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     sourceEdit->setPlaceholderText(
                 "选择左侧源文件查看或编辑内容；修改后点击“保存”。\n"
+                "一行式文件使用 deb / deb-src 行，deb822 文件使用 Types / URIs / Suites 字段。\n"
                 "禁用文件会将其重命名为 *.disabled，APT 将不再读取该文件。");
-    sourceSplitter->addWidget(sourceEdit);
+    sourceEditorLayout->addWidget(sourceEdit);
+    sourceSplitter->addWidget(sourceEditorPanel);
     sourceSplitter->setStretchFactor(0, 1);
     sourceSplitter->setStretchFactor(1, 2);
-    sourcesLayout->addWidget(sourceSplitter);
+    sourceSplitter->setSizes(QList<int>() << 360 << 720);
+    sourcesLayout->addWidget(sourceSplitter, 1);
 
     sourceHintLabel = new QLabel(
-                "提示：源文件修改只影响 APT 配置，不会自动更新缓存；请到「在线安装」页点击「更新缓存」。"
-                "所有写入操作均由特权助手完成并需要系统授权。");
+                "提示：保存前会按文件格式校验语法。源文件修改只影响 APT 配置，不会自动更新缓存；"
+                "请到「在线安装」页点击「更新缓存」。所有写入操作均由特权助手完成并需要系统授权。");
+    sourceHintLabel->setObjectName("sourceHintLabel");
     sourceHintLabel->setWordWrap(true);
     sourceHintLabel->setStyleSheet("color: #666;");
+    sourceHintLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
     sourcesLayout->addWidget(sourceHintLabel);
 
     tabWidget->addTab(sourcesPage, "源配置");
@@ -349,6 +394,8 @@ void MainWindow::setupUI()
     // 第四页：关于
     QWidget *aboutPage = new QWidget();
     QVBoxLayout *aboutLayout = new QVBoxLayout(aboutPage);
+    aboutLayout->setContentsMargins(18, 18, 18, 18);
+    aboutLayout->setSpacing(12);
 
     QLabel *aboutTitle = new QLabel("FDEBM DEB 包管理器");
     QFont titleFont = aboutTitle->font();
@@ -360,28 +407,48 @@ void MainWindow::setupUI()
     QLabel *aboutDescription = new QLabel(
                 "基于 Qt5 的 DEB 包管理器。图形界面以普通用户身份运行，"
                 "安装、卸载、更新与软件源修改通过系统总线交给特权助手，并由 polkit 授权。");
+    aboutDescription->setObjectName("aboutDescriptionLabel");
     aboutDescription->setWordWrap(true);
+    aboutDescription->setStyleSheet("color: #555;");
     aboutLayout->addWidget(aboutDescription);
-    aboutLayout->addSpacing(12);
 
-    QLabel *programVersionLabel = new QLabel(
-                QStringLiteral("程序版本：%1").arg(QStringLiteral(FDEBM_VERSION)));
+    QGroupBox *versionGroup = new QGroupBox("版本信息");
+    versionGroup->setObjectName("aboutVersionGroup");
+    QFormLayout *versionForm = new QFormLayout(versionGroup);
+    versionForm->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    versionForm->setFormAlignment(Qt::AlignLeft | Qt::AlignTop);
+    versionForm->setHorizontalSpacing(16);
+    versionForm->setVerticalSpacing(8);
+
+    QLabel *programVersionLabel = new QLabel(QStringLiteral(FDEBM_VERSION));
     programVersionLabel->setObjectName("programVersionLabel");
-    aboutLayout->addWidget(programVersionLabel);
+    programVersionLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    versionForm->addRow("程序版本：", programVersionLabel);
 
-    aptVersionLabel = new QLabel("apt 版本：读取中...");
+    aptVersionLabel = new QLabel("读取中...");
     aptVersionLabel->setObjectName("aptVersionLabel");
-    aboutLayout->addWidget(aptVersionLabel);
+    aptVersionLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    versionForm->addRow("apt 版本：", aptVersionLabel);
 
-    QLabel *qtVersionLabel = new QLabel(
-                QStringLiteral("Qt 版本：%1").arg(QString::fromLatin1(qVersion())));
+    QLabel *qtVersionLabel = new QLabel(QString::fromLatin1(qVersion()));
     qtVersionLabel->setObjectName("qtVersionLabel");
-    aboutLayout->addWidget(qtVersionLabel);
+    qtVersionLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    versionForm->addRow("Qt 版本：", qtVersionLabel);
+    aboutLayout->addWidget(versionGroup);
 
-    QLabel *authorLabel = new QLabel("作者：惊蛰 <boss@oi-io.cc>");
+    QGroupBox *projectGroup = new QGroupBox("项目信息");
+    projectGroup->setObjectName("aboutProjectGroup");
+    QFormLayout *projectForm = new QFormLayout(projectGroup);
+    projectForm->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    projectForm->setFormAlignment(Qt::AlignLeft | Qt::AlignTop);
+    projectForm->setHorizontalSpacing(16);
+    projectForm->setVerticalSpacing(8);
+
+    QLabel *authorLabel = new QLabel("惊蛰 <boss@oi-io.cc>");
     authorLabel->setTextFormat(Qt::PlainText);
     authorLabel->setObjectName("authorLabel");
-    aboutLayout->addWidget(authorLabel);
+    authorLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    projectForm->addRow("作者：", authorLabel);
 
     QLabel *linkLabel = new QLabel(
                 "<a href=\"https://github.com/o-i-i-o/fdebm\">"
@@ -390,11 +457,14 @@ void MainWindow::setupUI()
     linkLabel->setTextInteractionFlags(Qt::TextBrowserInteraction);
     linkLabel->setOpenExternalLinks(true);
     linkLabel->setObjectName("projectLinkLabel");
-    aboutLayout->addWidget(linkLabel);
+    projectForm->addRow("项目主页：", linkLabel);
 
-    QLabel *licenseLabel = new QLabel("许可：Apache License 2.0");
+    QLabel *licenseLabel = new QLabel("Apache License 2.0");
     licenseLabel->setObjectName("licenseLabel");
-    aboutLayout->addWidget(licenseLabel);
+    licenseLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    projectForm->addRow("许可：", licenseLabel);
+    aboutLayout->addWidget(projectGroup);
+
     aboutLayout->addStretch();
 
     tabWidget->addTab(aboutPage, "关于");
@@ -1181,6 +1251,9 @@ void MainWindow::onSourceFilesListed(const QStringList &files, const QString &er
     }
 
     const QString previous = m_currentSourceFile;
+    if (sourceFileCountLabel) {
+        sourceFileCountLabel->setText(QStringLiteral("共 %1 个文件").arg(files.size()));
+    }
     {
         const QSignalBlocker blocker(sourceTable);
         sourceTable->setRowCount(0);
@@ -1196,17 +1269,23 @@ void MainWindow::onSourceFilesListed(const QStringList &files, const QString &er
             nameItem->setFlags(nameItem->flags() & ~Qt::ItemIsEditable);
             sourceTable->setItem(row, 0, nameItem);
 
+            QTableWidgetItem *formatItem = new QTableWidgetItem(
+                        SourceFormat::displayName(file));
+            formatItem->setTextAlignment(Qt::AlignCenter);
+            formatItem->setFlags(formatItem->flags() & ~Qt::ItemIsEditable);
+            sourceTable->setItem(row, 1, formatItem);
+
             QTableWidgetItem *statusItem = new QTableWidgetItem(
                         enabled ? QStringLiteral("已启用") : QStringLiteral("已禁用"));
             statusItem->setTextAlignment(Qt::AlignCenter);
             statusItem->setFlags(statusItem->flags() & ~Qt::ItemIsEditable);
-            sourceTable->setItem(row, 1, statusItem);
+            sourceTable->setItem(row, 2, statusItem);
 
             QTableWidgetItem *locationItem = new QTableWidgetItem(
                         isMainSourcePath(file) ? QStringLiteral("主文件")
                                                : QStringLiteral("sources.list.d"));
             locationItem->setFlags(locationItem->flags() & ~Qt::ItemIsEditable);
-            sourceTable->setItem(row, 2, locationItem);
+            sourceTable->setItem(row, 3, locationItem);
         }
     }
 
@@ -1217,6 +1296,7 @@ void MainWindow::onSourceFilesListed(const QStringList &files, const QString &er
         m_loadingSource = true;
         sourceEdit->clear();
         m_loadingSource = false;
+        updateSourceFormatInfo();
         updateSourceButtons();
         showStatusMessage("未找到可管理的软件源文件");
         return;
@@ -1253,6 +1333,7 @@ void MainWindow::loadSourceFile(const QString &file)
     m_loadingSource = true;
     sourceEdit->clear();
     m_loadingSource = false;
+    updateSourceFormatInfo();
     updateSourceButtons();
     showStatusMessage(QString("正在读取 %1...").arg(file));
     sourceManager->readFile(file);
@@ -1285,6 +1366,7 @@ void MainWindow::onSourceContentChanged()
         return;
     }
     m_sourceDirty = true;
+    updateSourceFormatInfo();
     updateSourceButtons();
 }
 
@@ -1303,8 +1385,17 @@ void MainWindow::saveSourceFile()
         return;
     }
 
+    // 保存前在客户端先按格式校验，避免为了一个语法错误触发授权弹窗
+    QString validationError;
+    const QString content = sourceEdit->toPlainText();
+    if (!SourceFormat::validate(m_currentSourceFile, content, &validationError)) {
+        showStatusMessage(QString("源文件格式错误: %1").arg(validationError));
+        QMessageBox::warning(this, "源文件格式错误", validationError);
+        return;
+    }
+
     showStatusMessage(QString("正在保存 %1...").arg(m_currentSourceFile));
-    sourceManager->writeFile(m_currentSourceFile, sourceEdit->toPlainText());
+    sourceManager->writeFile(m_currentSourceFile, content);
     updateSourceButtons();
 }
 
@@ -1353,19 +1444,27 @@ void MainWindow::newSourceFile()
     }
 
     m_currentSourceFile = file;
-    m_sourceDirty = false;
     m_sourceLoaded = true;
+    const SourceFormat::Format format = SourceFormat::detect(file);
+    const QString templateContent = SourceFormat::newFileTemplate(format);
+    m_sourceDirty = !templateContent.isEmpty();
     m_loadingSource = true;
-    sourceEdit->clear();
+    sourceEdit->setPlainText(templateContent);
     m_loadingSource = false;
     {
         const QSignalBlocker blocker(sourceTable);
         sourceTable->clearSelection();
         sourceTable->setCurrentCell(-1, -1);
     }
+    updateSourceFormatInfo();
     updateSourceButtons();
     sourceEdit->setFocus();
-    showStatusMessage(QString("新建源文件 %1，请输入内容后点击“保存”").arg(file));
+    if (templateContent.isEmpty()) {
+        showStatusMessage(QString("新建源文件 %1，请输入内容后点击“保存”").arg(file));
+    } else {
+        showStatusMessage(QString("新建 %1 源文件 %2，请修改模板后点击“保存”")
+                          .arg(SourceFormat::displayName(format), file));
+    }
 }
 
 void MainWindow::toggleSourceFile()
@@ -1442,6 +1541,7 @@ void MainWindow::onSourceFileRead(const QString &file, const QString &content,
     m_loadingSource = false;
     m_sourceDirty = false;
     m_sourceLoaded = true;
+    updateSourceFormatInfo();
     updateSourceButtons();
     showStatusMessage(QString("已加载 %1").arg(file));
 }
@@ -1474,6 +1574,7 @@ void MainWindow::onSourceFileDeleted(const QString &file, bool success,
             m_loadingSource = true;
             sourceEdit->clear();
             m_loadingSource = false;
+            updateSourceFormatInfo();
         }
         showStatusMessage(message);
         refreshSourceFiles();
@@ -1500,6 +1601,28 @@ void MainWindow::onSourceFileEnabledChanged(const QString &file, const QString &
     updateSourceButtons();
     showStatusMessage(QString("切换状态失败: %1").arg(message));
     QMessageBox::warning(this, "切换状态失败", message);
+}
+
+void MainWindow::updateSourceFormatInfo()
+{
+    if (!sourceFormatLabel) {
+        return;
+    }
+    if (m_currentSourceFile.isEmpty()) {
+        sourceFormatLabel->setText("未选择源文件");
+        return;
+    }
+
+    const QString content = sourceEdit->toPlainText();
+    const SourceFormat::Format format =
+            SourceFormat::detect(m_currentSourceFile, content);
+    const bool enabled = !m_currentSourceFile.endsWith(QLatin1String(".disabled"));
+    sourceFormatLabel->setText(
+                QStringLiteral("%1  ·  %2  ·  %3 个条目  ·  %4")
+                .arg(m_currentSourceFile,
+                     SourceFormat::displayName(format))
+                .arg(SourceFormat::entryCount(m_currentSourceFile, content))
+                .arg(enabled ? QStringLiteral("已启用") : QStringLiteral("已禁用")));
 }
 
 void MainWindow::updateSourceButtons()
@@ -1536,8 +1659,7 @@ void MainWindow::updateAboutInfo()
     if (m_aptVersionLoaded || !aptVersionLabel) {
         return;
     }
-    aptVersionLabel->setText(
-                QStringLiteral("apt 版本：%1").arg(packageManager->aptVersion()));
+    aptVersionLabel->setText(packageManager->aptVersion());
     m_aptVersionLoaded = true;
 }
 

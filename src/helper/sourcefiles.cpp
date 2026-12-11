@@ -1,5 +1,7 @@
 #include "sourcefiles.h"
 
+#include "sourceformat.h"
+
 #include <QByteArray>
 #include <QFile>
 #include <QStringList>
@@ -444,6 +446,19 @@ bool SourceFiles::validateContent(const QString &content, QString *error)
     return true;
 }
 
+bool SourceFiles::validateContent(const QString &file, const QString &content,
+                                  QString *error)
+{
+    if (error) {
+        error->clear();
+    }
+    // 先执行大小/字符校验，再按格式检查结构
+    if (!validateContent(content, error)) {
+        return false;
+    }
+    return SourceFormat::validate(file, content, error);
+}
+
 bool SourceFiles::read(const QString &baseDir, const QString &file,
                        QString *content, QString *error)
 {
@@ -514,7 +529,7 @@ bool SourceFiles::write(const QString &baseDir, const QString &file,
     if (!normalizePath(file, &normalized, error)) {
         return false;
     }
-    if (!validateContent(content, error)) {
+    if (!validateContent(normalized, content, error)) {
         return false;
     }
     if (dryRun) {

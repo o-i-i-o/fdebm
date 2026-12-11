@@ -333,7 +333,7 @@ bool HelperService::WriteSourceFile(const QString &file, const QString &content)
     QString normalized;
     QString error;
     if (!SourceFiles::normalizePath(file, &normalized, &error)
-            || !SourceFiles::validateContent(content, &error)) {
+            || !SourceFiles::validateContent(normalized, content, &error)) {
         sendError(call, QLatin1String(kErrorInvalidArgument), error);
         return false;
     }

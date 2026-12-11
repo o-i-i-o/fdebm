@@ -80,6 +80,7 @@ private:
     // 已安装列表最终刷新完成后，用最新 currentPackages 重跑一次在线搜索
     void refreshOnlineInstalledStatus();
     void updateSourceButtons();
+    void updateSourceFormatInfo();
     void selectSourceFile(const QString &file);
     void loadSourceFile(const QString &file);
     void updateAboutInfo();
@@ -118,6 +119,8 @@ private:
     QPushButton *sourceToggleButton;
     QPushButton *sourceDeleteButton;
     QLabel *sourceHintLabel;
+    QLabel *sourceFormatLabel;
+    QLabel *sourceFileCountLabel;
     QString m_currentSourceFile;
     bool m_sourceDirty = false;
     bool m_loadingSource = false;
