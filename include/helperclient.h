@@ -24,6 +24,8 @@ public:
     void upgrade(bool distUpgrade);
     void autoRemove();
     void cancel();
+    // 请求一次启动授权；成功后在助手端按本次连接缓存
+    void authorize();
     // 有请求在途（等待受理或执行中）时返回 true
     bool isBusy() const { return m_state != State::Idle; }
 
@@ -37,6 +39,8 @@ signals:
     // 事务长时间没有任何输出，界面应提示用户可取消
     void stalled(const QString &transaction);
     void cancelRejected(const QString &message);
+    // 启动授权结果；与操作状态机无关，不占用事务槽位
+    void authorizationFinished(bool authorized, const QString &message);
 
 private slots:
     void onRemoteOutput(const QString &transaction, const QString &text);

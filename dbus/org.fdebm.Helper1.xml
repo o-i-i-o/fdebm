@@ -30,6 +30,10 @@
       <arg name="transaction" type="s" direction="in"/>
       <arg name="cancelled" type="b" direction="out"/>
     </method>
+    <!-- 启动时申请一次授权；成功后助手按调用方连接缓存，后续操作复用 -->
+    <method name="Authorize">
+      <arg name="authorized" type="b" direction="out"/>
+    </method>
 
     <signal name="Output">
       <arg name="transaction" type="s"/>

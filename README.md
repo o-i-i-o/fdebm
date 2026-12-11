@@ -37,6 +37,7 @@ apt install / remove / purge / update / upgrade / autoremove
 | `Upgrade` | `b distUpgrade` | `s` | `apt upgrade` / `apt dist-upgrade` |
 | `AutoRemove` | 无 | `s` | `apt autoremove` |
 | `Cancel` | `s 事务 ID` | `b` | 取消事务，仅限该事务的发起者 |
+| `Authorize` | 无 | `b` | 启动时申请一次授权，成功后在本次连接内缓存 |
 
 | 信号 | 参数 | 说明 |
 | --- | --- | --- |
@@ -50,9 +51,11 @@ apt install / remove / purge / update / upgrade / autoremove
 
   | 操作 | 活动会话 | 非活动/远程 |
   | --- | --- | --- |
+  | 启动授权（解锁软件包管理） | `auth_admin_keep` | `auth_admin` |
   | 安装、卸载、更新缓存、升级 | `auth_admin_keep` | `auth_admin` |
 
   任意用户的默认结果均为 `no`，授权失败时不创建事务、不产生暂存文件（fail-closed）。
+- **启动授权缓存**：GUI 启动后调用一次 `Authorize`，由 polkit 完成身份验证；助手按调用方 D-Bus 连接缓存授权结果，本次运行期间的安装、卸载、更新与升级直接复用，不再重复弹窗。缓存随连接断开而失效，其他进程/连接仍需独立授权。
 - **本地 deb 防 TOCTOU**：授权前以 `O_NOFOLLOW` 打开并校验（必须是普通文件、非空、组/其他用户不可写、单包不超过 4 GiB、总量不超过 8 GiB），授权后按文件描述符重新校验标识、大小与权限，再复制到属主为 root、权限 0700 的暂存目录（默认 `/var/lib/fdebm/staging`），apt 只接触暂存副本；事务结束清理暂存文件。
 - **不泄露文件元数据**：授权前的本地包校验失败时，对外只返回统一的 `本地安装包校验失败`，具体原因（不存在、类型、权限、大小等）仅写入助手日志，避免本地用户借差异错误探测 root 可见的文件；授权后的暂存校验失败仍返回具体原因。
 - **调用者绑定**：`Cancel` 只接受事务发起者，其他调用者收到 `NotAuthorized`；`Finished` / `Output` 定向发送，避免输出泄露给无关进程。调用方在授权或事务期间断开时，助手会放弃待授权请求或终止已开始的事务，避免无人接收的 root 操作继续运行。
@@ -123,9 +126,9 @@ BUILD_DIR=$PWD/build bash tests/run_gui_smoke.sh
 `BUILD_DIR` 必须显式指定，脚本不再默认使用仓库内 `build/`。所有测试脚本都直接执行构建产物，因此交叉编译产物需要先安装 `qemu-user-static` 并配置 binfmt，或在目标架构机器上运行。
 
 - `packageargs`（CTest）：包名与本地 deb 路径校验的单元测试，覆盖多架构后缀、非法字符、路径规范化、权限与数量上限。
-- `gui_interaction`（CTest，offscreen）：通过真实信号驱动主窗口与进度对话框，覆盖加载操作不创建进度框、按操作类型过滤进度与结束信号、取消确认/失败恢复、运行中关闭需确认、结束后按钮关闭等交互。
-- `run_security_tests.sh`：启动私有 `dbus-daemon` 与模拟 polkit 服务，以 `--dry-run` 运行助手，共 40 项检查。除参数与暂存目录校验、授权期间替换/改权限（TOCTOU）、Busy、fail-closed、取消权限外，模拟 polkit 还会按 `/proc/<pid>/stat` 校验 subject 的 pid 与 start-time，并断言四类 action 均以正确 subject 到达。缺少 `python3-gi` 或 `dbus-daemon` 时以 77 退出表示跳过。
-- `run_gui_smoke.sh`：在 offscreen 平台启动真实 GUI 与助手，确认进程稳定运行。
+- `gui_interaction`（CTest，offscreen）：通过真实信号驱动主窗口与进度对话框，覆盖加载操作不创建进度框、按操作类型过滤进度与结束信号、取消确认/失败恢复、运行中关闭需确认、结束后按钮关闭，以及连续勾选多个复选框时保留已有选择等交互。
+- `run_security_tests.sh`：启动私有 `dbus-daemon` 与模拟 polkit 服务，以 `--dry-run` 运行助手，共 44 项检查。除参数与暂存目录校验、授权期间替换/改权限（TOCTOU）、Busy、fail-closed、取消权限外，模拟 polkit 还会按 `/proc/<pid>/stat` 校验 subject 的 pid 与 start-time，断言四类操作 action 均以正确 subject 到达，并验证同一连接可复用启动授权、其他连接不能复用。缺少 `python3-gi` 或 `dbus-daemon` 时以 77 退出表示跳过。
+- `run_gui_smoke.sh`：在 offscreen 平台以 2 倍缩放启动真实 GUI 与助手，确认高 DPI 路径下进程稳定运行；环境具备 `python3-gi` 时还会用模拟 polkit 验证 GUI 启动后确实发出 `Authorize` 请求。
 - `test_metadata.py`：校验 polkit 策略、系统总线策略、D-Bus 激活/服务文件、systemd 单元、桌面入口与接口 XML 的一致性（含 action 默认值、路径、信号/方法签名），并让 `dbus-daemon` 实际加载总线策略文件。
 
 CI 在 Ubuntu 22.04 / 24.04 上执行原生构建、单元测试、元数据测试与安全回归，并校验版本一致性以及 deb 包内容；另有一个 ASan + UBSan 任务用同样的测试覆盖内存与未定义行为问题；`cross-build-arm64` 任务在 amd64 上交叉编译 arm64 并校验包架构与产物 ELF 架构一致。
@@ -165,6 +168,7 @@ CMAKE_TOOLCHAIN_FILE=cmake/toolchains/linux-arm64.cmake \
 - 最初面向 UOS arm64 编写。amd64 已完成原生构建、测试与打包验证；arm64 通过 `cmake/toolchains/linux-arm64.cmake` 交叉构建并在 CI 中校验产物架构与包内容，但 arm64 的运行时测试（`ctest`、安全回归、GUI 冒烟）尚未在 CI 中覆盖，需在 arm64 机器或 qemu 下补跑。
 - 代码与 Qt5 之外无架构相关依赖（不链接 `libapt-pkg`，`apt`/`dpkg` 通过绝对路径调用），两种架构同源。
 - 不再依赖 `pkexec`、开发者模式或 root 启动 GUI；授权统一由 polkit 承担，需要系统启用 polkit 服务。
+- GUI 在 `QApplication` 构造前启用 Qt5 高 DPI 缩放与高 DPI 像素图，并使用分数缩放直通策略，适配 4K、125%、150% 等显示环境。
 - GUI 只负责展示与发起请求，不直接执行任何特权命令。
 
 ## 许可

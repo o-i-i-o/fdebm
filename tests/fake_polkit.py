@@ -16,6 +16,7 @@ import time
 from gi.repository import Gio, GLib
 
 DEFAULT_ACTIONS = ",".join([
+    "org.fdebm.helper.authorize",
     "org.fdebm.helper.install",
     "org.fdebm.helper.remove",
     "org.fdebm.helper.update-cache",

@@ -48,12 +48,13 @@ def test_polkit_policy():
         actions[action.get("id")] = action
 
     expected = {
+        "org.fdebm.helper.authorize",
         "org.fdebm.helper.install",
         "org.fdebm.helper.remove",
         "org.fdebm.helper.update-cache",
         "org.fdebm.helper.upgrade",
     }
-    check(set(actions) == expected, "polkit 策略包含且仅包含四个 helper action")
+    check(set(actions) == expected, "polkit 策略包含且仅包含五个 helper action")
 
     for action_id, action in actions.items():
         defaults = action.find("defaults")
@@ -179,11 +180,13 @@ def test_dbus_interface():
             (arg.get("type"), arg.get("direction")) for arg in method.findall("arg")]
     expected_methods = {
         "InstallLocalPackages", "InstallPackages", "RemovePackages", "UpdateCache",
-        "Upgrade", "AutoRemove", "Cancel",
+        "Upgrade", "AutoRemove", "Cancel", "Authorize",
     }
     check(set(methods) == expected_methods, "接口方法集合与实现一致")
     check(methods.get("Cancel") == [("s", "in"), ("b", "out")],
           "Cancel 的参数为 (s) -> b")
+    check(methods.get("Authorize") == [("b", "out")],
+          "Authorize 的参数为 () -> b")
 
     signals = {}
     for signal in iface.findall("signal"):

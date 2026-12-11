@@ -50,7 +50,10 @@ public:
     bool searchOnlinePackages(const QString &searchTerm);
     bool installOnlinePackages(const QStringList &packageNames);
     bool upgradeSystem(bool distUpgrade);
-    
+
+    // 启动时申请一次授权，成功后在本次助手连接内复用
+    void requestAuthorization();
+
     QString getLastError();
     QList<DebPackage> getCurrentPackages() const { return currentPackages; }
     QList<DebPackage> getOnlineSearchResults() const { return onlineSearchResults; }
@@ -68,6 +71,8 @@ signals:
     // 已受理的事务长时间没有输出，界面应提示用户可以取消
     void operationStalled(OperationType type);
     void cancelRejected(const QString &message);
+    // 启动授权结果；失败不阻止后续操作，后续操作会重新请求授权
+    void authorizationFinished(bool authorized, const QString &message);
 
 private:
     DebPackage parseDpkgLine(const QString &line);

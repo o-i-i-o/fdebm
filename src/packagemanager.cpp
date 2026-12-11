@@ -110,6 +110,10 @@ PackageManager::PackageManager(QObject *parent)
             [this](const QString &message) {
         emit cancelRejected(message);
     });
+    connect(m_helper, &HelperClient::authorizationFinished, this,
+            [this](bool authorized, const QString &message) {
+        emit authorizationFinished(authorized, message);
+    });
 
     if (!checkSystemCommands()) {
         m_lastError = "系统命令不可用，请确保 apt 和 dpkg 已安装";
@@ -351,6 +355,11 @@ bool PackageManager::checkAptCache()
     }
 
     return (QDateTime::currentSecsSinceEpoch() - cacheTime) < 86400; // 24小时
+}
+
+void PackageManager::requestAuthorization()
+{
+    m_helper->authorize();
 }
 
 bool PackageManager::updateAptCache()

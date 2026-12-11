@@ -29,6 +29,8 @@ public slots:
     QString Upgrade(bool distUpgrade);
     QString AutoRemove();
     bool Cancel(const QString &transaction);
+    // 启动授权：成功后按调用方 D-Bus 连接缓存，后续特权操作复用
+    bool Authorize();
 
 signals:
     // 仅用于接口声明；实际发送走 sendSignal() 的单播路径
@@ -56,6 +58,10 @@ private:
     QSet<QString> m_preparingSenders;
     // 在校验或等待授权期间断开的调用方；回调到达时据此放弃启动事务
     QSet<QString> m_disconnectedSenders;
+    // 正在请求启动授权、尚未拿到 polkit 结果的调用方
+    QSet<QString> m_authorizingSenders;
+    // 已通过启动授权并按连接缓存的调用方；断开后移除
+    QSet<QString> m_sessionAuthorized;
 };
 
 #endif // HELPERSERVICE_H

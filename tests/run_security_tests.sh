@@ -6,7 +6,7 @@ set -u
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
 CLIENT=$REPO_DIR/tests/security_client.py
 FAKE_POLKIT=$REPO_DIR/tests/fake_polkit.py
-ALLOW_ALL="org.fdebm.helper.install,org.fdebm.helper.remove,org.fdebm.helper.update-cache,org.fdebm.helper.upgrade"
+ALLOW_ALL="org.fdebm.helper.authorize,org.fdebm.helper.install,org.fdebm.helper.remove,org.fdebm.helper.update-cache,org.fdebm.helper.upgrade"
 
 if ! python3 -c "import gi" >/dev/null 2>&1; then
     echo "SKIP: 需要 python3-gi"
@@ -135,6 +135,7 @@ start_stack "$ALLOW_ALL" 400 "$STAGING" || exit 1
 printf 'dummy deb payload\n' >"$WORK/pkg.deb"
 chmod 0644 "$WORK/pkg.deb"
 
+check "启动授权成功" python3 "$CLIENT" "$ADDR" authorize
 check "正常本地安装成功" install_ok
 check "安装后暂存目录已清空" staging_empty
 check "apt 参数使用暂存路径" staged_path_used
@@ -221,6 +222,20 @@ polkit_actions_seen() {
 
 check "polkit subject 与 /proc 一致" polkit_subject_ok
 check "polkit 收到全部四类 action" polkit_actions_seen
+
+# ---------- 阶段 A2：启动授权缓存 ----------
+echo "== 阶段 A2：启动授权缓存 =="
+# 只允许 authorize action，验证同一连接后续操作复用缓存而不再请求 polkit
+start_stack "org.fdebm.helper.authorize" 0 "$STAGING" || exit 1
+check "同一连接授权后可执行其他操作" \
+    python3 "$CLIENT" "$ADDR" authorize-then-update
+polkit_cache_reused() {
+    grep -q "action=org.fdebm.helper.authorize .*subject=ok" "$WORK/polkit.log" \
+        && ! grep -q "action=org.fdebm.helper.update-cache " "$WORK/polkit.log"
+}
+check "复用授权时不再请求 polkit action" polkit_cache_reused
+check "其他连接不能复用他人授权" \
+    python3 "$CLIENT" "$ADDR" reject-update-cache "未获得授权"
 
 # ---------- 阶段 B：拒绝授权，验证 fail-closed ----------
 echo "== 阶段 B：拒绝授权 =="

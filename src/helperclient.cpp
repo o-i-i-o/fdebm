@@ -31,6 +31,9 @@ QString friendlyError(const QString &name, const QString &message)
     }
 
     if (name == QLatin1String("org.fdebm.Helper1.Error.NotAuthorized")) {
+        if (detail.startsWith(QStringLiteral("未获得授权"))) {
+            return detail;
+        }
         return QStringLiteral("未获得授权：%1").arg(detail);
     }
     if (name == QLatin1String("org.fdebm.Helper1.Error.Busy")) {
@@ -197,6 +200,32 @@ void HelperClient::cancel()
             emit cancelRejected(friendlyError(reply.errorName(), reply.errorMessage()));
         }
         // 取消受理后仍以 Finished 信号作为事务终点
+    });
+}
+
+void HelperClient::authorize()
+{
+    QDBusMessage request = QDBusMessage::createMethodCall(QLatin1String(kService),
+                                                          QLatin1String(kPath),
+                                                          QLatin1String(kInterface),
+                                                          QStringLiteral("Authorize"));
+    auto *watcher = new QDBusPendingCallWatcher(
+                QDBusConnection::systemBus().asyncCall(request, kCallTimeoutMs), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this,
+            [this](QDBusPendingCallWatcher *self) {
+        self->deleteLater();
+
+        const QDBusMessage reply = self->reply();
+        if (reply.type() == QDBusMessage::ErrorMessage) {
+            emit authorizationFinished(
+                        false, friendlyError(reply.errorName(), reply.errorMessage()));
+            return;
+        }
+
+        const bool authorized = reply.arguments().value(0).toBool();
+        emit authorizationFinished(
+                    authorized, authorized ? QStringLiteral("已获得系统授权")
+                                           : QStringLiteral("未获得系统授权"));
     });
 }
 

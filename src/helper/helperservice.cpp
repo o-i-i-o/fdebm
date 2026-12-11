@@ -201,6 +201,71 @@ QString HelperService::AutoRemove()
     return QString();
 }
 
+bool HelperService::Authorize()
+{
+    if (!calledFromDBus()) {
+        return false;
+    }
+
+    // Authorize 的所有路径都手动回复（含同步返回已缓存结果），
+    // 必须先关闭 Qt 的自动返回值回复，避免重复回包。
+    setDelayedReply(true);
+
+    const QDBusMessage call = message();
+    const QString sender = call.service();
+    if (sender.isEmpty()) {
+        sendError(call, QLatin1String(kErrorNotAuthorized), QStringLiteral("无法确定调用方身份"));
+        return false;
+    }
+
+    m_disconnectedSenders.remove(sender);
+
+    if (m_sessionAuthorized.contains(sender)) {
+        QDBusConnection::systemBus().send(call.createReply(QVariantList{true}));
+        return true;
+    }
+
+    if (m_authorizingSenders.contains(sender) || m_pendingSenders.contains(sender)
+            || m_preparingSenders.contains(sender)) {
+        sendError(call, QLatin1String(kErrorBusy), QStringLiteral("已有请求正在等待授权"));
+        return false;
+    }
+    if (m_authorizingSenders.size() >= kMaxPendingAuthorizations) {
+        sendError(call, QLatin1String(kErrorBusy), QStringLiteral("等待授权的请求过多，请稍后重试"));
+        return false;
+    }
+
+    QDBusConnectionInterface *busInterface = QDBusConnection::systemBus().interface();
+    const uint pid = busInterface ? busInterface->servicePid(sender) : 0u;
+    quint64 startTime = 0;
+    if (pid == 0 || !readProcessStartTime(pid, &startTime)) {
+        sendError(call, QLatin1String(kErrorNotAuthorized), QStringLiteral("无法确定调用方进程身份"));
+        return false;
+    }
+
+    m_authorizingSenders.insert(sender);
+
+    m_authorizer.check(QStringLiteral("org.fdebm.helper.authorize"), pid, startTime,
+                       [this, call, sender](bool authorized, const QString &error) {
+        m_authorizingSenders.remove(sender);
+
+        // 等待授权期间调用方已断开：缓存不生效
+        if (m_disconnectedSenders.remove(sender)) {
+            return;
+        }
+
+        if (!authorized) {
+            sendError(call, QLatin1String(kErrorNotAuthorized),
+                      error.isEmpty() ? QStringLiteral("未获得授权") : error);
+            return;
+        }
+
+        m_sessionAuthorized.insert(sender);
+        QDBusConnection::systemBus().send(call.createReply(QVariantList{true}));
+    });
+    return true;
+}
+
 bool HelperService::Cancel(const QString &transaction)
 {
     if (!calledFromDBus()) {
@@ -258,9 +323,39 @@ void HelperService::handleAuthorized(const QDBusMessage &call, const QString &se
         return;
     }
 
+    const auto startAuthorizedOperation = [this, call, sender, startOperation]() {
+        // 授权完成前可能已有另一个请求启动了事务
+        if (m_backend->isBusy()) {
+            sendError(call, QLatin1String(kErrorBusy), QStringLiteral("已有操作正在进行"));
+            return;
+        }
+
+        m_backend->clearLastError();
+        const QString transaction = startOperation();
+        if (transaction.isEmpty()) {
+            const QString backendError = m_backend->lastError();
+            if (!backendError.isEmpty()) {
+                sendError(call, QLatin1String(kErrorInvalidArgument), backendError);
+            } else {
+                sendError(call, QLatin1String(kErrorBusy), QStringLiteral("已有操作正在进行"));
+            }
+            return;
+        }
+
+        m_destinations.insert(transaction, sender);
+        QDBusConnection::systemBus().send(call.createReply(QVariantList{transaction}));
+    };
+
+    // 启动时已完成授权：本次连接后续操作直接复用，不再触发 polkit 弹窗
+    if (m_sessionAuthorized.contains(sender)) {
+        startAuthorizedOperation();
+        return;
+    }
+
     // 同一调用方只保留一个待授权请求，避免重复弹窗；不同用户可并行授权，
     // 任何一个 polkit 回调丢失都不会永久阻塞其他调用方
-    if (m_pendingSenders.contains(sender) || m_preparingSenders.contains(sender)) {
+    if (m_pendingSenders.contains(sender) || m_preparingSenders.contains(sender)
+            || m_authorizingSenders.contains(sender)) {
         sendError(call, QLatin1String(kErrorBusy), QStringLiteral("已有请求正在等待授权"));
         return;
     }
@@ -284,7 +379,8 @@ void HelperService::handleAuthorized(const QDBusMessage &call, const QString &se
     m_pendingSenders.insert(sender);
 
     m_authorizer.check(action, pid, startTime,
-                       [this, call, sender, startOperation](bool authorized, const QString &error) {
+                       [this, call, sender, startAuthorizedOperation](bool authorized,
+                                                                      const QString &error) {
         m_pendingSenders.remove(sender);
 
         // 等待授权期间调用方已断开：不再启动事务，startOperation 析构时关闭 fd
@@ -298,26 +394,7 @@ void HelperService::handleAuthorized(const QDBusMessage &call, const QString &se
             return;
         }
 
-        // 等待授权期间可能已有另一个请求启动了事务
-        if (m_backend->isBusy()) {
-            sendError(call, QLatin1String(kErrorBusy), QStringLiteral("已有操作正在进行"));
-            return;
-        }
-
-        m_backend->clearLastError();
-        const QString transaction = startOperation();
-        if (transaction.isEmpty()) {
-            const QString backendError = m_backend->lastError();
-            if (!backendError.isEmpty()) {
-                sendError(call, QLatin1String(kErrorInvalidArgument), backendError);
-            } else {
-                sendError(call, QLatin1String(kErrorBusy), QStringLiteral("已有操作正在进行"));
-            }
-            return;
-        }
-
-        m_destinations.insert(transaction, sender);
-        QDBusConnection::systemBus().send(call.createReply(QVariantList{transaction}));
+        startAuthorizedOperation();
     });
 }
 
@@ -330,16 +407,22 @@ void HelperService::onNameOwnerChanged(const QString &name, const QString &oldOw
     }
 
     if (!newOwner.isEmpty()) {
-        // 唯一名被新连接复用：清除之前的断连标记
+        // 唯一名被新连接复用：清除之前的断连标记与旧连接的授权缓存
         m_disconnectedSenders.remove(name);
+        m_sessionAuthorized.remove(name);
         return;
     }
 
+    // 启动授权缓存只在连接存活期间有效
+    m_sessionAuthorized.remove(name);
+
     // 调用方正在校验/等待授权：记录断连，回调到达时不再启动事务
-    if (m_preparingSenders.contains(name) || m_pendingSenders.contains(name)) {
+    if (m_preparingSenders.contains(name) || m_pendingSenders.contains(name)
+            || m_authorizingSenders.contains(name)) {
         m_disconnectedSenders.insert(name);
         m_preparingSenders.remove(name);
         m_pendingSenders.remove(name);
+        m_authorizingSenders.remove(name);
     }
 
     // 已开始的事务没有接收者，继续执行既无法观察也无法取消，直接终止。

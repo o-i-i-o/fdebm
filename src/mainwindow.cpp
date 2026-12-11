@@ -47,7 +47,8 @@ public:
                      const QStyleOptionViewItem &option, const QModelIndex &index) override
     {
         // 指示器已居中，默认的左侧命中区域不再适用
-        if (event->type() == QEvent::MouseButtonRelease
+        if (event->type() == QEvent::MouseButtonPress
+                || event->type() == QEvent::MouseButtonRelease
                 || event->type() == QEvent::MouseButtonDblClick) {
             if (!index.flags().testFlag(Qt::ItemIsUserCheckable)) {
                 return false;
@@ -57,6 +58,14 @@ public:
                     || !checkRect(option).contains(mouseEvent->pos())) {
                 return false;
             }
+
+            // 按下/双击时吞掉事件，避免 QAbstractItemView 把整行选择重置为当前行，
+            // 否则连续勾选多个复选框时，之前已勾选的行会被取消勾选。
+            // 状态只在释放时切换一次，双击与普通 QCheckBox 一样相当于切换两次。
+            if (event->type() != QEvent::MouseButtonRelease) {
+                return true;
+            }
+
             const Qt::CheckState state =
                     static_cast<Qt::CheckState>(index.data(Qt::CheckStateRole).toInt());
             model->setData(index, state == Qt::Checked ? Qt::Unchecked : Qt::Checked,
@@ -249,7 +258,8 @@ void MainWindow::setupUI()
     QLabel *updateHintLabel = new QLabel("提示：「全部更新」升级所有已安装的包；勾选「依赖冲突时移除已安装包」后使用 dist-upgrade，"
                                          "会安装新的依赖并移除过时的包，可能会改变系统版本。");
     updateHintLabel->setWordWrap(true);
-    updateHintLabel->setStyleSheet("font-size: 10px; color: #666;");
+    // 不写死像素字号：让提示文字跟随系统 DPI 与字体设置缩放
+    updateHintLabel->setStyleSheet("color: #666;");
     onlineLayout->addWidget(updateHintLabel);
     
     tabWidget->addTab(onlinePage, "在线安装");
@@ -289,12 +299,27 @@ void MainWindow::setupConnections()
     connect(packageManager, &PackageManager::operationCanceled, this, &MainWindow::onOperationCanceled);
     connect(packageManager, &PackageManager::operationStalled, this, &MainWindow::onOperationStalled);
     connect(packageManager, &PackageManager::cancelRejected, this, &MainWindow::onCancelRejected);
+    connect(packageManager, &PackageManager::authorizationFinished, this,
+            [this](bool authorized, const QString &message) {
+        if (authorized) {
+            showStatusMessage(QStringLiteral("已获得系统授权，后续操作将直接执行"));
+        } else {
+            showStatusMessage(QStringLiteral("%1；执行特权操作时将再次请求授权")
+                              .arg(message));
+        }
+    });
 
     // 状态栏只保留一个定时器：任何新消息都会取消上一条消息的“就绪”复位
     m_statusTimer.setSingleShot(true);
     connect(&m_statusTimer, &QTimer::timeout, this, [this]() {
         statusLabel->setText("就绪");
     });
+}
+
+void MainWindow::requestStartupAuthorization()
+{
+    showStatusMessage(QStringLiteral("正在请求系统授权..."));
+    packageManager->requestAuthorization();
 }
 
 void MainWindow::refreshPackageList()

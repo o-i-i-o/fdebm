@@ -57,6 +57,8 @@ private slots:
     void cancelConfirmationEmitsOnce();
     void closeDuringRunRequiresConfirmation();
     void finishedButtonClosesDialog();
+    void checkboxMultiSelectAccumulates();
+    void startupAuthorizationStatus();
 
 private:
     static QString statusText(MainWindow &window)
@@ -335,6 +337,79 @@ void GuiTest::finishedButtonClosesDialog()
     QCOMPARE(button->text(), QStringLiteral("关闭"));
     button->click();
     QVERIFY(dialog.isHidden());
+}
+
+void GuiTest::checkboxMultiSelectAccumulates()
+{
+    MainWindow window;
+    window.show();
+    QVERIFY(waitForInitialLoad(window));
+
+    QTableWidget *localTable = nullptr;
+    for (QTableWidget *table : window.findChildren<QTableWidget *>()) {
+        if (table->columnCount() == 4) {
+            localTable = table;
+            break;
+        }
+    }
+    QVERIFY(localTable);
+
+    // 不依赖机器上实际安装的包数量，构造两行固定数据验证多选行为
+    localTable->setSortingEnabled(false);
+    localTable->setRowCount(0);
+    for (int row = 0; row < 2; ++row) {
+        localTable->insertRow(row);
+        QTableWidgetItem *checkItem = new QTableWidgetItem();
+        checkItem->setFlags(checkItem->flags() | Qt::ItemIsUserCheckable);
+        checkItem->setCheckState(Qt::Unchecked);
+        localTable->setItem(row, 0, checkItem);
+        localTable->setItem(row, 1,
+                            new QTableWidgetItem(QStringLiteral("pkg%1").arg(row)));
+        for (int column = 2; column < localTable->columnCount(); ++column) {
+            localTable->setItem(row, column,
+                                new QTableWidgetItem(QStringLiteral("value%1").arg(row)));
+        }
+    }
+    localTable->resizeColumnsToContents();
+
+    const auto clickCheckbox = [localTable](int row) {
+        const QRect rect = localTable->visualItemRect(localTable->item(row, 0));
+        QTest::mouseClick(localTable->viewport(), Qt::LeftButton, Qt::NoModifier,
+                          rect.center());
+        QTest::qWait(10);
+    };
+    const auto isChecked = [localTable](int row) {
+        return localTable->item(row, 0)->checkState() == Qt::Checked;
+    };
+
+    clickCheckbox(0);
+    QVERIFY(isChecked(0));
+
+    // 勾选第二行不能把第一行的勾选状态清掉
+    clickCheckbox(1);
+    QVERIFY(isChecked(0));
+    QVERIFY(isChecked(1));
+
+    // 再点第一行只取消第一行
+    clickCheckbox(0);
+    QVERIFY(!isChecked(0));
+    QVERIFY(isChecked(1));
+}
+
+void GuiTest::startupAuthorizationStatus()
+{
+    MainWindow window;
+    QVERIFY(waitForInitialLoad(window));
+
+    PackageManager *manager = window.findChild<PackageManager *>();
+    QVERIFY(manager);
+
+    emit manager->authorizationFinished(true, QStringLiteral("已获得系统授权"));
+    QVERIFY(statusText(window).contains(QStringLiteral("后续操作将直接执行")));
+
+    emit manager->authorizationFinished(
+                false, QStringLiteral("未获得授权：用户取消或未通过身份验证"));
+    QVERIFY(statusText(window).contains(QStringLiteral("执行特权操作时将再次请求授权")));
 }
 
 int main(int argc, char *argv[])

@@ -123,6 +123,7 @@ void PolkitAuthorizer::check(const QString &actionId, quint32 pid, quint64 start
             Q_UNUSED(details);
         }
 
-        callback(authorized, authorized ? QString() : QStringLiteral("未获得授权"));
+        callback(authorized, authorized ? QString()
+                                        : QStringLiteral("未获得授权：用户取消或未通过身份验证"));
     });
 }

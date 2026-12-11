@@ -22,6 +22,8 @@
   cancel-foreign                     另一连接取消他人事务，预期被拒绝
   cancel-missing                     取消不存在的事务，预期被拒绝
   disconnect                         事务发起方断开后，助手应释放事务
+  authorize                          请求启动授权，预期成功
+  authorize-then-update              同一连接授权后更新缓存，验证授权缓存复用
 """
 import os
 import sys
@@ -155,6 +157,36 @@ def cmd_update_cache(client):
 
 def cmd_upgrade(client):
     return cmd_accept(client, "Upgrade", GLib.Variant("(b)", (False,)))
+
+
+def request_authorization(client):
+    try:
+        reply = client.conn.call_sync(BUS_NAME, BUS_PATH, IFACE, "Authorize", None, None,
+                                      Gio.DBusCallFlags.NONE, 60000, None)
+    except GLib.Error as exc:
+        print("ERROR", exc.message, flush=True)
+        return None, exc.message
+    value = reply.unpack()[0]
+    return value, None
+
+
+def cmd_authorize(client):
+    authorized, error = request_authorization(client)
+    if error:
+        return fail("启动授权失败: %s" % error)
+    if not authorized:
+        return fail("启动授权未通过")
+    return ok("启动授权成功")
+
+
+def cmd_authorize_then_update(client):
+    authorized, error = request_authorization(client)
+    if error:
+        return fail("启动授权失败: %s" % error)
+    if not authorized:
+        return fail("启动授权未通过")
+    # 同一个 D-Bus 连接上的后续操作应复用助手缓存，不再单独请求 update-cache 授权
+    return cmd_accept(client, "UpdateCache", None)
 
 
 def expect_error(client, method, params, substring):
@@ -481,6 +513,10 @@ def main(argv):
         return cmd_update_cache(client)
     if command == "upgrade" and len(argv) == 3:
         return cmd_upgrade(client)
+    if command == "authorize" and len(argv) == 3:
+        return cmd_authorize(client)
+    if command == "authorize-then-update" and len(argv) == 3:
+        return cmd_authorize_then_update(client)
     if command == "reject-update-cache" and len(argv) == 4:
         return cmd_reject_update_cache(client, argv[3])
     if command == "reject-upgrade" and len(argv) == 4:

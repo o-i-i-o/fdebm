@@ -24,6 +24,9 @@ public:
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow();
 
+    // 启动后请求一次系统授权，由助手在本次 D-Bus 连接内缓存
+    void requestStartupAuthorization();
+
 private slots:
     void refreshPackageList();
     void searchLocalPackages();
