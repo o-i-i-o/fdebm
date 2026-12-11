@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QGroupBox>
+#include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -65,6 +66,7 @@ private slots:
     void finishedButtonClosesDialog();
     void checkboxMultiSelectAccumulates();
     void startupAuthorizationStatus();
+    void tableHeadersFillWidth();
     void sourceAndAboutPages();
 
 private:
@@ -411,6 +413,23 @@ void GuiTest::startupAuthorizationStatus()
     emit manager->authorizationFinished(
                 false, QStringLiteral("未获得授权：用户取消或未通过身份验证"));
     QVERIFY(statusText(window).contains(QStringLiteral("执行特权操作时将再次请求授权")));
+}
+
+void GuiTest::tableHeadersFillWidth()
+{
+    MainWindow window;
+    QVERIFY(waitForInitialLoad(window));
+
+    // 表格为空时，末列仍为拉伸模式，标题行才能铺满可用宽度
+    QTableWidget *localTable =
+            window.findChild<QTableWidget *>(QStringLiteral("packageTable"));
+    QVERIFY(localTable);
+    QCOMPARE(localTable->horizontalHeader()->sectionResizeMode(3), QHeaderView::Stretch);
+
+    QTableWidget *onlineTable =
+            window.findChild<QTableWidget *>(QStringLiteral("onlinePackageTable"));
+    QVERIFY(onlineTable);
+    QCOMPARE(onlineTable->horizontalHeader()->sectionResizeMode(4), QHeaderView::Stretch);
 }
 
 void GuiTest::sourceAndAboutPages()

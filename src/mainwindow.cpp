@@ -208,6 +208,8 @@ void MainWindow::setupUI()
     packageTable->setSelectionMode(QAbstractItemView::ExtendedSelection);
     packageTable->setContextMenuPolicy(Qt::CustomContextMenu);
     packageTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    // 描述列始终拉伸，表格为空时标题行也能铺满可用宽度
+    packageTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
     packageTable->verticalHeader()->setDefaultAlignment(Qt::AlignCenter);
     packageTable->setItemDelegateForColumn(0, new CenteredCheckBoxDelegate(packageTable));
     packageTable->setSortingEnabled(true);
@@ -273,6 +275,8 @@ void MainWindow::setupUI()
     // 两个版本列按文本长度自适应，避免长版本号被截断
     onlinePackageTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     onlinePackageTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+    // 描述列始终拉伸；否则没有搜索结果时标题行只占默认列宽
+    onlinePackageTable->horizontalHeader()->setSectionResizeMode(4, QHeaderView::Stretch);
     onlinePackageTable->verticalHeader()->setDefaultAlignment(Qt::AlignCenter);
     onlinePackageTable->setItemDelegateForColumn(0, new CenteredCheckBoxDelegate(onlinePackageTable));
     onlinePackageTable->setSortingEnabled(true);
