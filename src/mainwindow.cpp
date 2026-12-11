@@ -341,16 +341,15 @@ void MainWindow::setupUI()
 
     sourceTable = new QTableWidget();
     sourceTable->setObjectName("sourceTable");
-    sourceTable->setColumnCount(4);
+    sourceTable->setColumnCount(3);
     sourceTable->setHorizontalHeaderLabels(QStringList()
-                                           << "文件" << "格式" << "状态" << "位置");
+                                           << "文件" << "格式" << "状态");
     sourceTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     sourceTable->setSelectionMode(QAbstractItemView::SingleSelection);
     sourceTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
     sourceTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     sourceTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     sourceTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    sourceTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
     sourceTable->verticalHeader()->setVisible(false);
     sourceTable->setAlternatingRowColors(true);
     sourceTable->setShowGrid(false);
@@ -1460,12 +1459,6 @@ void MainWindow::onSourceFilesListed(const QStringList &files, const QString &er
             statusItem->setTextAlignment(Qt::AlignCenter);
             statusItem->setFlags(statusItem->flags() & ~Qt::ItemIsEditable);
             sourceTable->setItem(row, 2, statusItem);
-
-            QTableWidgetItem *locationItem = new QTableWidgetItem(
-                        isMainSourcePath(file) ? QStringLiteral("主文件")
-                                               : QStringLiteral("sources.list.d"));
-            locationItem->setFlags(locationItem->flags() & ~Qt::ItemIsEditable);
-            sourceTable->setItem(row, 3, locationItem);
         }
     }
 
@@ -1918,9 +1911,24 @@ void MainWindow::convertSourceFormats()
                     "请升级 apt（至少 2.9.26）后再使用一键转换。");
         return;
     }
-    if (!hasConvertibleSourceFile()) {
+    if (m_currentSourceFile.isEmpty() || !m_sourceLoaded) {
+        QMessageBox::information(this, "请选择源文件",
+                                 "请先选择一个包含一行式源条目的文件，再执行转换。");
+        return;
+    }
+    if (m_currentSourceFile.endsWith(QLatin1String(".disabled"))) {
         QMessageBox::information(this, "无需转换",
-                                 "当前没有可转换的一行式（.list）源文件。");
+                                 "当前源文件已禁用，请先启用后再转换。");
+        return;
+    }
+    if (m_sourceDocument.format != SourceFormat::Format::OneLine) {
+        QMessageBox::information(this, "无需转换",
+                                 "当前文件不是一行式源文件，无需转换。");
+        return;
+    }
+    if (m_sourceDocument.entries.isEmpty()) {
+        QMessageBox::information(this, "无需转换",
+                                 "当前文件没有一行式源条目（空文件或仅含注释），无需转换。");
         return;
     }
 
@@ -2178,10 +2186,32 @@ void MainWindow::updateSourceFormatInfo()
         format = SourceFormat::detect(path);
     }
     const int count = m_sourceDocument.entries.size();
+
+    // 空文件或仅含注释的 sources.list 在新版系统中很常见，不应显示为“一行式”
+    QString formatName = SourceFormat::displayName(format);
+    if (m_sourceLoaded && count == 0
+            && (format == SourceFormat::Format::OneLine
+                || format == SourceFormat::Format::Deb822)) {
+        formatName = SourceFormat::displayName(SourceFormat::Format::Empty);
+    }
+
+    // 选中文件的实际格式已知时，同步更新列表中的格式列
+    if (m_sourceLoaded) {
+        for (int row = 0; row < sourceTable->rowCount(); ++row) {
+            QTableWidgetItem *nameItem = sourceTable->item(row, 0);
+            QTableWidgetItem *formatItem = sourceTable->item(row, 1);
+            if (nameItem && formatItem
+                    && nameItem->data(Qt::UserRole).toString() == path) {
+                formatItem->setText(formatName);
+                break;
+            }
+        }
+    }
+
     const bool enabled = !path.endsWith(QLatin1String(".disabled"));
     sourceFormatLabel->setText(
                 QStringLiteral("%1  ·  %2  ·  %3 个条目  ·  %4")
-                .arg(path, SourceFormat::displayName(format))
+                .arg(path, formatName)
                 .arg(count)
                 .arg(enabled ? QStringLiteral("已启用") : QStringLiteral("已禁用")));
 }
@@ -2207,7 +2237,7 @@ void MainWindow::updateSourceButtons()
             || m_sourceDocument.format == SourceFormat::Format::Deb822;
 
     const bool canModernize = SourceFormat::aptSupportsModernizeSources(aptVersionText());
-    const bool convertible = hasConvertibleSourceFile();
+    const bool convertible = canConvertCurrentSource();
 
     sourceTable->setEnabled(!mutating);
     sourceRefreshButton->setEnabled(!mutating);
@@ -2216,8 +2246,14 @@ void MainWindow::updateSourceButtons()
     if (!canModernize) {
         sourceConvertButton->setToolTip(
                     "当前 apt 版本不支持 modernize-sources（需要 2.9.26 及以上）");
-    } else if (!convertible) {
-        sourceConvertButton->setToolTip("当前没有可转换的一行式（.list）源文件");
+    } else if (!hasFile || !m_sourceLoaded) {
+        sourceConvertButton->setToolTip("请先选择一个包含一行式源条目的文件");
+    } else if (m_currentSourceFile.endsWith(QLatin1String(".disabled"))) {
+        sourceConvertButton->setToolTip("当前源文件已禁用，启用后才能转换");
+    } else if (m_sourceDocument.format != SourceFormat::Format::OneLine) {
+        sourceConvertButton->setToolTip("当前文件不是一行式源，无需转换");
+    } else if (m_sourceDocument.entries.isEmpty()) {
+        sourceConvertButton->setToolTip("当前文件没有一行式源条目，无需转换");
     } else {
         sourceConvertButton->setToolTip(
                     "使用 apt modernize-sources 将所有 .list 源转换为 .sources，"
@@ -2248,17 +2284,20 @@ QString MainWindow::aptVersionText()
     return m_aptVersionText;
 }
 
-bool MainWindow::hasConvertibleSourceFile() const
+bool MainWindow::canConvertCurrentSource() const
 {
-    for (const QString &file : m_listedSourceFiles) {
-        if (file.endsWith(QLatin1String(".disabled"))) {
-            continue;
-        }
-        if (SourceFormat::detect(file) == SourceFormat::Format::OneLine) {
-            return true;
-        }
+    // 只有当前选中、已加载且确实包含一行式条目的启用文件才允许转换。
+    // 空 sources.list 或纯注释文件不算“包含一行式写法”。
+    if (m_currentSourceFile.isEmpty() || !m_sourceLoaded) {
+        return false;
     }
-    return false;
+    if (m_currentSourceFile.endsWith(QLatin1String(".disabled"))) {
+        return false;
+    }
+    if (m_sourceDocument.format != SourceFormat::Format::OneLine) {
+        return false;
+    }
+    return !m_sourceDocument.entries.isEmpty();
 }
 
 void MainWindow::updateAboutInfo()

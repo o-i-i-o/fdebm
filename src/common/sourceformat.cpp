@@ -62,7 +62,7 @@ bool versionAtLeast(const QList<int> &version, int major, int minor, int patch)
 SourceFormat::Format formatForFile(const QString &file)
 {
     const QString value = stripDisabledSuffix(file.trimmed());
-    // /etc/apt/sources.list 无论内容如何都使用传统一行式格式
+    // /etc/apt/sources.list 按传统一行式处理；空内容由 detect(file, content) 另行判为 Empty
     if (value == QLatin1String("sources.list")) {
         return SourceFormat::Format::OneLine;
     }
@@ -89,6 +89,19 @@ QStringList contentLines(const QString &content)
         }
     }
     return lines;
+}
+
+// 空文件、纯空白或仅含注释的文件没有任何源条目，不应被当作一行式/deb822 源。
+bool hasMeaningfulLines(const QString &content)
+{
+    for (const QString &line : contentLines(content)) {
+        const QString trimmed = line.trimmed();
+        if (trimmed.isEmpty() || trimmed.startsWith(QLatin1Char('#'))) {
+            continue;
+        }
+        return true;
+    }
+    return false;
 }
 
 bool validateCharacters(const QString &content, QString *error)
@@ -330,8 +343,19 @@ int countDeb822Entries(const QString &content)
 }
 }
 
+SourceFormat::Format SourceFormat::detect(const QString &file)
+{
+    return formatForFile(file);
+}
+
 SourceFormat::Format SourceFormat::detect(const QString &file, const QString &content)
 {
+    // 新版系统的 sources.list 往往只是空文件或一段说明性注释，
+    // 没有任何源条目时应显示为“空”，而不是根据扩展名误判为一行式。
+    if (!hasMeaningfulLines(content)) {
+        return Format::Empty;
+    }
+
     const Format fromFile = formatForFile(file);
     if (fromFile != Format::Unknown) {
         return fromFile;
@@ -351,6 +375,8 @@ SourceFormat::Format SourceFormat::detect(const QString &file, const QString &co
 QString SourceFormat::displayName(Format format)
 {
     switch (format) {
+    case Format::Empty:
+        return QStringLiteral("空");
     case Format::OneLine:
         return QStringLiteral("一行式");
     case Format::Deb822:
@@ -420,7 +446,7 @@ bool SourceFormat::validate(const QString &file, const QString &content, QString
     }
 
     const Format format = detect(file, content);
-    if (format == Format::Unknown) {
+    if (format == Format::Unknown || format == Format::Empty) {
         return true;
     }
     return format == Format::OneLine ? validateOneLine(content, error)

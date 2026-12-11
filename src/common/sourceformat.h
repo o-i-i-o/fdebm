@@ -8,13 +8,18 @@ namespace SourceFormat
 {
 enum class Format {
     Unknown,
+    Empty,
     OneLine,
     Deb822
 };
 
-// 根据扩展名判断格式；扩展名无法判断时可参考文件内容。
-// sources.list[.disabled] 固定按一行式处理，sources.list.d 下按 .list / .sources 判断。
-Format detect(const QString &file, const QString &content = QString());
+// 仅根据扩展名判断格式：sources.list[.disabled] 按一行式处理，
+// sources.list.d 下按 .list / .sources 判断。
+Format detect(const QString &file);
+
+// 同时参考内容判断格式：空文件或仅含注释/空白的内容返回 Empty；
+// 扩展名未知时再按内容特征判断。
+Format detect(const QString &file, const QString &content);
 QString displayName(Format format);
 QString displayName(const QString &file);
 int entryCount(const QString &file, const QString &content);

@@ -146,6 +146,11 @@ bool SourceDocument::parse(const QString &file, const QString &content,
         error->clear();
     }
     document->format = SourceFormat::detect(file, content);
+    if (document->format == SourceFormat::Format::Empty) {
+        // 空文件/纯注释仍按扩展名对应的格式进入编辑，方便直接添加条目；
+        // 界面根据条目数为 0 显示为“空”。
+        document->format = SourceFormat::detect(file);
+    }
     document->entries.clear();
     document->trailingComments.clear();
 

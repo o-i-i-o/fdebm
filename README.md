@@ -31,9 +31,9 @@ apt install / remove / purge / update / upgrade / autoremove
 
 - **本地包管理**：搜索、勾选、卸载已安装包，支持批量操作与自动清理。
 - **在线安装**：搜索软件源、安装包、更新缓存与系统升级。
-- **源配置**：查看和编辑 `/etc/apt/sources.list` 与 `sources.list.d/*.list|*.sources`，支持新建、保存、启用/禁用（重命名为 `*.disabled`）和删除（仅 `sources.list.d`，删除前保留备份）。界面按扩展名识别传统一行式（`deb`/`deb-src`）与 deb822（`Types`/`URIs`/`Suites`）格式，使用下拉框和输入框编辑每个条目的类型、URI、发行版、组件、签名密钥等字段，保存时再序列化并按对应语法校验。
+- **源配置**：查看和编辑 `/etc/apt/sources.list` 与 `sources.list.d/*.list|*.sources`，支持新建、保存、启用/禁用（重命名为 `*.disabled`）和删除（仅 `sources.list.d`，删除前保留备份）。界面按扩展名识别传统一行式（`deb`/`deb-src`）与 deb822（`Types`/`URIs`/`Suites`）格式，使用下拉框和输入框编辑每个条目的类型、URI、发行版、组件、签名密钥等字段，保存时再序列化并按对应语法校验。空文件或仅含注释的源文件显示为“空”，不会被误判为一行式。
 - **新建格式自动选择**：不再手动选择源格式。只有 apt 支持 deb822（1.1 及以上）且系统中已存在 `.sources` 源时，新建文件才使用 deb822；否则沿用一行式。新建对话框会说明当前选择的原因，扩展名自动匹配 `.list` 或 `.sources`。
-- **一键转换**：工具栏的「转为 deb822」调用 apt 原生命令 `apt modernize-sources`，把 `sources.list` 与 `sources.list.d` 下所有一行式源转换为 `.sources`，原文件保留为 `.list.bak`。该按钮仅在 apt 2.9.26 及以上且存在可转换的一行式源时可用。
+- **一键转换**：工具栏的「转为 deb822」调用 apt 原生命令 `apt modernize-sources`，把 `sources.list` 与 `sources.list.d` 下所有一行式源转换为 `.sources`，原文件保留为 `.list.bak`。该按钮仅在 apt 2.9.26 及以上、且当前选中的文件确实包含一行式条目时可用；空文件、纯注释文件和 deb822 文件不会启用该按钮。
 - **关于**：展示程序版本、apt 版本、Qt 版本、作者、项目链接与许可信息。
 
 ## D-Bus 接口
@@ -146,7 +146,7 @@ BUILD_DIR=$PWD/build bash tests/run_gui_smoke.sh
 `BUILD_DIR` 必须显式指定，脚本不再默认使用仓库内 `build/`。所有测试脚本都直接执行构建产物，因此交叉编译产物需要先安装 `qemu-user-static` 并配置 binfmt，或在目标架构机器上运行。
 
 - `packageargs`（CTest）：包名与本地 deb 路径校验的单元测试，覆盖多架构后缀、非法字符、路径规范化、权限与数量上限。
-- `sourcefiles`（CTest）：源文件路径白名单、读取/写入/备份、启用/禁用、删除限制、符号链接与路径穿越拒绝、内容校验，以及一行式/deb822 格式识别、结构校验、apt 版本与新建格式策略、源文档解析/序列化往返的单元测试。
+- `sourcefiles`（CTest）：源文件路径白名单、读取/写入/备份、启用/禁用、删除限制、符号链接与路径穿越拒绝、内容校验，以及一行式/deb822 格式识别、空/纯注释文件识别、结构校验、apt 版本与新建格式策略、源文档解析/序列化往返的单元测试。
 - `gui_interaction`（CTest，offscreen）：通过真实信号驱动主窗口与进度对话框，覆盖加载操作不创建进度框、按操作类型过滤进度与结束信号、取消确认/失败恢复、运行中关闭需确认、结束后按钮关闭、连续勾选多个复选框时保留已有选择，以及源配置结构化表单/关于页面的控件、格式提示与版本信息。
 - `run_security_tests.sh`：启动私有 `dbus-daemon` 与模拟 polkit 服务，以 `--dry-run` 运行助手，共 61 项检查。除参数与暂存目录校验、授权期间替换/改权限（TOCTOU）、Busy、fail-closed、取消权限外，模拟 polkit 还会按 `/proc/<pid>/stat` 校验 subject 的 pid 与 start-time，断言五类操作 action 均以正确 subject 到达，并验证同一连接可复用启动授权、其他连接不能复用；源配置用例覆盖授权写入、启用/禁用、删除、apt modernize-sources 转换与未授权拒绝、路径穿越与符号链接拒绝。缺少 `python3-gi` 或 `dbus-daemon` 时以 77 退出表示跳过。
 - `run_gui_smoke.sh`：在 offscreen 平台以 2 倍缩放启动真实 GUI 与助手，确认高 DPI 路径下进程稳定运行；环境具备 `python3-gi` 时还会用模拟 polkit 验证 GUI 启动后确实发出 `Authorize` 请求。

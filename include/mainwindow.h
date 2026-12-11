@@ -94,7 +94,7 @@ private:
     void setSourceFormEnabled(bool enabled);
     QString serializedSourceContent();
     QString aptVersionText();
-    bool hasConvertibleSourceFile() const;
+    bool canConvertCurrentSource() const;
     void selectSourceFile(const QString &file);
     void loadSourceFile(const QString &file);
     void updateAboutInfo();

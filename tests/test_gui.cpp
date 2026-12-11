@@ -426,8 +426,9 @@ void GuiTest::sourceAndAboutPages()
 
     QTableWidget *sourceTable = window.findChild<QTableWidget *>(QStringLiteral("sourceTable"));
     QVERIFY(sourceTable);
-    QCOMPARE(sourceTable->columnCount(), 4);
+    QCOMPARE(sourceTable->columnCount(), 3);
     QCOMPARE(sourceTable->horizontalHeaderItem(1)->text(), QStringLiteral("格式"));
+    QCOMPARE(sourceTable->horizontalHeaderItem(2)->text(), QStringLiteral("状态"));
 
     // 展示区使用结构化表单，不再直接编辑源文本
     QVERIFY(!window.findChild<QPlainTextEdit *>(QStringLiteral("sourceEdit")));

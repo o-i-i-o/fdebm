@@ -222,6 +222,25 @@ void SourceFilesTest::sourceFormats()
                                  QStringLiteral("deb http://example.invalid stable main\n"))
             == Format::OneLine);
 
+    // 空文件或仅含注释/空白的内容没有源条目，应显示为“空”而不是一行式
+    QVERIFY(SourceFormat::detect(QStringLiteral("sources.list"), QString())
+            == Format::Empty);
+    QVERIFY(SourceFormat::detect(QStringLiteral("sources.list"),
+                                 QStringLiteral("# 源已移动到 sources.list.d\n"))
+            == Format::Empty);
+    QVERIFY(SourceFormat::detect(QStringLiteral("sources.list.d/demo.list"),
+                                 QStringLiteral("  \n\t\n")) == Format::Empty);
+    QVERIFY(SourceFormat::detect(QStringLiteral("sources.list.d/demo.sources"),
+                                 QStringLiteral("# 待填写\n")) == Format::Empty);
+    QCOMPARE(SourceFormat::entryCount(QStringLiteral("sources.list"),
+                                      QStringLiteral("# 仅注释\n")), 0);
+    QCOMPARE(SourceFormat::displayName(Format::Empty), QStringLiteral("空"));
+
+    // 有实际条目时仍按扩展名判断
+    QVERIFY(SourceFormat::detect(QStringLiteral("sources.list"),
+                                 QStringLiteral("deb http://example.invalid stable main\n"))
+            == Format::OneLine);
+
     QString error;
     const QString oneLine =
             QStringLiteral("# 注释\n"
@@ -423,12 +442,22 @@ void SourceFilesTest::sourceDocumentRoundTrip()
     QVERIFY(SourceDocument::serialize(continuedDoc).contains(
                 QStringLiteral("Components: main restricted")));
 
-    // 空文件与纯注释文件应解析为零条目并可原样序列化
+    // 空文件与纯注释文件应解析为零条目并可原样序列化；
+    // 仍按扩展名保留可编辑格式，便于直接添加条目。
     Document emptyDoc;
     QVERIFY(SourceDocument::parse(QStringLiteral("sources.list"), QString(),
                                   &emptyDoc, &error));
     QCOMPARE(emptyDoc.entries.size(), 0);
+    QVERIFY(emptyDoc.format == SourceFormat::Format::OneLine);
     QCOMPARE(SourceDocument::serialize(emptyDoc), QString());
+
+    Document commentOnlyDoc;
+    const QString commentOnly = QStringLiteral("# 源已移动到 sources.list.d\n");
+    QVERIFY(SourceDocument::parse(QStringLiteral("sources.list"), commentOnly,
+                                  &commentOnlyDoc, &error));
+    QCOMPARE(commentOnlyDoc.entries.size(), 0);
+    QVERIFY(commentOnlyDoc.format == SourceFormat::Format::OneLine);
+    QCOMPARE(SourceDocument::serialize(commentOnlyDoc), commentOnly);
 
     // 无法解析的内容给出错误，而不是静默丢弃
     Document badDoc;
