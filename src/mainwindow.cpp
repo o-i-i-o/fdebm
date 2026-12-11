@@ -313,11 +313,6 @@ void MainWindow::setupUI()
                 "源转换为 .sources，原文件保留为 .list.bak");
     sourceToolbar->addWidget(sourceConvertButton);
 
-    sourceSaveButton = new QPushButton("保存");
-    sourceSaveButton->setObjectName("sourceSaveButton");
-    sourceSaveButton->setToolTip("按源文件格式校验后保存，并保留备份");
-    sourceToolbar->addWidget(sourceSaveButton);
-
     sourceToggleButton = new QPushButton("禁用");
     sourceToggleButton->setObjectName("sourceToggleButton");
     sourceToggleButton->setToolTip("通过重命名为 *.disabled 启用或禁用整个文件");
@@ -385,6 +380,12 @@ void MainWindow::setupUI()
     sourceRemoveEntryButton = new QPushButton("删除条目");
     sourceRemoveEntryButton->setObjectName("sourceRemoveEntryButton");
     sourceEntryBar->addWidget(sourceRemoveEntryButton);
+
+    sourceSaveButton = new QPushButton("保存");
+    sourceSaveButton->setObjectName("sourceSaveButton");
+    sourceSaveButton->setToolTip("按源文件格式校验后保存，并保留备份");
+    sourceEntryBar->addWidget(sourceSaveButton);
+
     sourceEditorLayout->addLayout(sourceEntryBar);
 
     sourceFormStack = new QStackedWidget();
